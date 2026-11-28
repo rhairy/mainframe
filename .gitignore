@@ -1,0 +1,5 @@
+/mainframe
+/mframe
+/dist/
+*.exe
+.DS_Store
