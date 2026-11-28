@@ -1,0 +1,148 @@
+package ui
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"mainframe/internal/config"
+	"mainframe/internal/journal"
+)
+
+var fixedNow = time.Date(2026, 11, 28, 13, 30, 0, 0, time.Local)
+
+func newTestModel(t *testing.T, startNew bool) (*Model, string) {
+	t.Helper()
+	dir := t.TempDir()
+	m, err := New(Options{
+		Config:     config.Config{JournalDir: dir, Theme: config.ThemeGreen},
+		Configured: true,
+		StartNew:   startNew,
+		Now:        func() time.Time { return fixedNow },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	return m, dir
+}
+
+func keys(m *Model, ks ...string) {
+	for _, k := range ks {
+		var msg tea.KeyMsg
+		switch k {
+		case "tab":
+			msg = tea.KeyMsg{Type: tea.KeyTab}
+		case "enter":
+			msg = tea.KeyMsg{Type: tea.KeyEnter}
+		case "esc":
+			msg = tea.KeyMsg{Type: tea.KeyEsc}
+		case "ctrl+s":
+			msg = tea.KeyMsg{Type: tea.KeyCtrlS}
+		case "down":
+			msg = tea.KeyMsg{Type: tea.KeyDown}
+		default:
+			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+		}
+		m.Update(msg)
+	}
+}
+
+func TestWriteNewEntry(t *testing.T) {
+	m, dir := newTestModel(t, true)
+	if m.screen != scrForm {
+		t.Fatalf("expected form, got screen %d", m.screen)
+	}
+	keys(m, "4", "3", "Calm", "tab", "Wrote code", "tab", "Step three", "ctrl+s")
+	if m.screen != scrBrowse {
+		t.Fatalf("expected browse after save, got %d (%s)", m.screen, m.form.err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "2026-11-28.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _ := journal.Parse(string(data), time.Time{})
+	if e.Happiness != 4 || e.Energy != 3 || e.Mood != "Calm" || e.Happened != "Wrote code" || e.OnMind != "Step three" {
+		t.Fatalf("unexpected entry: %+v", e)
+	}
+	if !strings.Contains(m.View(), "Calm") {
+		t.Fatal("browse view should list the new entry")
+	}
+}
+
+func TestTodayChoiceEditAndNew(t *testing.T) {
+	m, dir := newTestModel(t, false)
+	if err := m.store.Save(&journal.Entry{Date: fixedNow.Add(-time.Hour), Mood: "Morning"}); err != nil {
+		t.Fatal(err)
+	}
+	m.reload()
+
+	// n on browse with an entry today offers a choice; enter edits it.
+	keys(m, "n")
+	if m.screen != scrChoose {
+		t.Fatalf("expected choose screen, got %d", m.screen)
+	}
+	keys(m, "enter")
+	if m.screen != scrForm || m.form.isNew {
+		t.Fatal("expected to edit the existing entry")
+	}
+	keys(m, "5", "ctrl+s")
+	if len(m.entries) != 1 || m.entries[0].Happiness != 5 {
+		t.Fatalf("edit not saved: %+v", m.entries)
+	}
+
+	// Choosing "Write a new entry" creates a second file for the day.
+	keys(m, "n", "down", "enter")
+	if m.screen != scrForm || !m.form.isNew {
+		t.Fatal("expected a new entry form")
+	}
+	keys(m, "tab", "tab", "Evening", "ctrl+s")
+	files, _ := filepath.Glob(filepath.Join(dir, "*.md"))
+	if len(files) != 2 {
+		t.Fatalf("expected 2 files, got %v", files)
+	}
+}
+
+func TestCancelAsksBeforeDiscarding(t *testing.T) {
+	m, dir := newTestModel(t, true)
+	keys(m, "tab", "tab", "unsaved", "esc")
+	if !m.form.confirmDiscard {
+		t.Fatal("expected discard confirmation")
+	}
+	keys(m, "n")
+	if m.screen != scrForm || m.form.confirmDiscard {
+		t.Fatal("n should keep editing")
+	}
+	keys(m, "esc", "y")
+	if m.screen != scrBrowse {
+		t.Fatal("y should discard")
+	}
+	if files, _ := filepath.Glob(filepath.Join(dir, "*.md")); len(files) != 0 {
+		t.Fatalf("nothing should be saved: %v", files)
+	}
+}
+
+func TestBrowseAndView(t *testing.T) {
+	m, _ := newTestModel(t, false)
+	for i, mood := range []string{"Older", "Newer"} {
+		if err := m.store.Save(&journal.Entry{Date: fixedNow.AddDate(0, 0, i-3), Mood: mood, Happened: "Something"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.reload()
+	keys(m, "down", "enter")
+	if m.screen != scrView || m.viewEntry.Mood != "Older" {
+		t.Fatalf("expected to view the older entry, got %+v", m.viewEntry)
+	}
+	if !strings.Contains(m.View(), "Something") {
+		t.Fatal("view should show entry text")
+	}
+	keys(m, "esc")
+	if m.screen != scrBrowse {
+		t.Fatal("esc should return to browse")
+	}
+}
