@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"mainframe/internal/journal"
 )
@@ -56,7 +57,8 @@ func newForm(e *journal.Entry, isNew bool, st Styles) *form {
 		ta.ShowLineNumbers = false
 		ta.CharLimit = 0
 		ta.Placeholder = placeholders[i]
-		ta.Prompt = "  "
+		ta.Prompt = "│ "
+		styleTextarea(&ta, st)
 		ta.SetValue(values[i])
 		ta.Blur()
 		f.areas[i] = ta
@@ -65,12 +67,29 @@ func newForm(e *journal.Entry, isNew bool, st Styles) *form {
 	return f
 }
 
+func styleTextarea(ta *textarea.Model, st Styles) {
+	focused := textarea.Style{
+		Base:        lipgloss.NewStyle(),
+		CursorLine:  st.Text,
+		Text:        st.Text,
+		Placeholder: st.Muted,
+		Prompt:      st.Focused,
+		EndOfBuffer: st.Muted,
+	}
+	blurred := focused
+	blurred.CursorLine = st.Muted
+	blurred.Text = st.Muted
+	blurred.Prompt = st.Muted
+	ta.FocusedStyle, ta.BlurredStyle = focused, blurred
+	ta.Cursor.Style = st.Focused
+}
+
 func (f *form) resize(w, h int) {
 	f.width = w
-	// Header, ratings, labels, help and spacing take about 12 lines.
-	areaH := max(2, (h-12)/3)
+	// Title, ratings, labels and spacing take about 8 lines.
+	areaH := max(2, (h-8)/3)
 	for i := range f.areas {
-		f.areas[i].SetWidth(max(20, w-4))
+		f.areas[i].SetWidth(max(20, w-2))
 		f.areas[i].SetHeight(areaH)
 	}
 }
@@ -179,14 +198,13 @@ func (f *form) updateRating(k tea.KeyMsg) {
 func (f *form) view() string {
 	st := f.styles
 	var b strings.Builder
-	verb := "Editing"
+	verb := "EDITING"
 	if f.isNew {
-		verb = "New entry"
+		verb = "NEW ENTRY"
 	}
-	b.WriteString(st.Header.Render(fmt.Sprintf("%s · %s", verb, f.entry.Title())))
-	b.WriteString("\n\n")
+	b.WriteString(st.Title.Render(fmt.Sprintf("%s · %s", verb, strings.ToUpper(f.entry.Title()))) + "\n\n")
 
-	for i, name := range []string{"Happiness", "Energy"} {
+	for i, name := range []string{"HAPPINESS", "ENERGY"} {
 		label := st.Label.Render(fmt.Sprintf("%-10s", name))
 		if f.focus == i {
 			label = st.Focused.Render(fmt.Sprintf("%-10s", name))
@@ -195,34 +213,35 @@ func (f *form) view() string {
 	}
 
 	for i := range f.areas {
-		label := st.Label.Render(textLabels[i])
+		name := strings.ToUpper(textLabels[i])
+		label := st.Label.Render(name)
 		if f.focus == fieldMood+i {
-			label = st.Focused.Render(textLabels[i])
+			label = st.Focused.Render("▶ " + name)
 		}
 		b.WriteString("\n" + label + "\n")
 		b.WriteString(f.areas[i].View() + "\n")
 	}
+	return b.String()
+}
 
-	b.WriteString("\n")
+// help is the key hint line, or a prompt/error when one is pending.
+func (f *form) help() string {
 	switch {
 	case f.confirmDiscard:
-		b.WriteString(st.Error.Render("Discard your changes? (y/n)"))
+		return "DISCARD CHANGES? y to discard · any other key keeps editing"
 	case f.err != "":
-		b.WriteString(st.Error.Render(f.err))
+		return "ERROR: " + f.err
+	case f.focus < fieldMood:
+		return "1-5 or ←/→ rate · 0 clear · tab next · ctrl+s save · esc cancel"
 	default:
-		help := "tab next field · ctrl+s save · esc cancel"
-		if f.focus < fieldMood {
-			help = "1-5 or ←/→ rate · 0 clear · " + help
-		}
-		b.WriteString(st.Help.Render(help))
+		return "tab next · shift+tab back · ctrl+s save · esc cancel"
 	}
-	return b.String()
 }
 
 func (f *form) ratingBar(n int, focused bool) string {
 	var parts []string
 	for i := 1; i <= journal.MaxRating; i++ {
-		cell := fmt.Sprintf("[%d]", i)
+		cell := fmt.Sprintf(" %d ", i)
 		switch {
 		case i <= n && focused:
 			parts = append(parts, f.styles.Selected.Render(cell))
@@ -234,7 +253,7 @@ func (f *form) ratingBar(n int, focused bool) string {
 	}
 	out := strings.Join(parts, " ")
 	if n == 0 {
-		out += f.styles.Muted.Render("  not rated")
+		out += f.styles.Muted.Render("  NOT RATED")
 	}
 	return out
 }

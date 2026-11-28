@@ -22,6 +22,12 @@ type Config struct {
 	JournalDir string `json:"journal_dir"`
 	Theme      string `json:"theme"`
 	Editor     string `json:"editor,omitempty"`
+
+	// Display effects. The boot sequence is on unless SkipBoot is set;
+	// scanlines and the typewriter reveal are opt-in.
+	SkipBoot   bool `json:"skip_boot,omitempty"`
+	Scanlines  bool `json:"scanlines,omitempty"`
+	Typewriter bool `json:"typewriter,omitempty"`
 }
 
 // Path returns the config file location, honouring MAINFRAME_CONFIG.

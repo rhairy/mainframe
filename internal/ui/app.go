@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"mainframe/internal/config"
 	"mainframe/internal/journal"
@@ -19,10 +20,12 @@ type screen int
 
 const (
 	scrSetup screen = iota
+	scrBoot
 	scrBrowse
 	scrChoose
 	scrForm
 	scrView
+	scrSettings
 )
 
 // Options configure the app at start-up.
@@ -30,40 +33,43 @@ type Options struct {
 	Config     config.Config
 	Configured bool // false means ask for the journal folder first
 	StartNew   bool // jump straight to writing an entry
+	NoEffects  bool // skip timed effects (boot, typewriter); used by tests
 	Now        func() time.Time
 }
 
 // Model is the root Bubble Tea model.
 type Model struct {
-	cfg    config.Config
-	store  *journal.Store
-	styles Styles
-	now    func() time.Time
-	start  bool // StartNew, consumed after setup
+	cfg       config.Config
+	store     *journal.Store
+	styles    Styles
+	now       func() time.Time
+	start     bool // StartNew, consumed after setup
+	noEffects bool
 
 	screen        screen
 	width, height int
 	status        string
 	errMsg        string
 
-	// setup
 	setupInput textinput.Model
 
-	// browse
+	boot *bootSeq
+
 	entries []*journal.Entry
 	cursor  int
 	offset  int
 
-	// choose (today already has entries)
 	today        []*journal.Entry
 	chooseCursor int
 
-	// form
 	form *form
 
-	// view
 	viewEntry *journal.Entry
 	viewport  viewport.Model
+	reveal    int // typewriter: runes shown so far, -1 when complete
+	revealID  int
+
+	settingsCursor int
 }
 
 // New creates the app model.
@@ -72,27 +78,41 @@ func New(opts Options) (*Model, error) {
 		opts.Now = time.Now
 	}
 	m := &Model{
-		cfg:    opts.Config,
-		styles: NewStyles(opts.Config.Theme),
-		now:    opts.Now,
-		start:  opts.StartNew,
-		width:  80,
-		height: 24,
+		cfg:       opts.Config,
+		styles:    NewStyles(opts.Config.Theme),
+		now:       opts.Now,
+		start:     opts.StartNew,
+		noEffects: opts.NoEffects,
+		width:     80,
+		height:    24,
+		reveal:    -1,
 	}
 	if !opts.Configured {
-		ti := textinput.New()
-		ti.SetValue(config.DefaultJournalDir())
-		ti.Prompt = "> "
-		ti.Focus()
-		m.setupInput = ti
+		m.setupInput = m.newTextInput(config.DefaultJournalDir())
 		m.screen = scrSetup
 		return m, nil
 	}
 	if err := m.openStore(); err != nil {
 		return nil, err
 	}
-	m.afterSetup()
+	if !m.cfg.SkipBoot && !m.noEffects {
+		m.boot = newBoot(m)
+		m.screen = scrBoot
+		return m, nil
+	}
+	m.afterStartup()
 	return m, nil
+}
+
+func (m *Model) newTextInput(value string) textinput.Model {
+	ti := textinput.New()
+	ti.SetValue(value)
+	ti.Prompt = "> "
+	ti.PromptStyle = m.styles.Focused
+	ti.TextStyle = m.styles.Text
+	ti.Cursor.Style = m.styles.Focused
+	ti.Focus()
+	return ti
 }
 
 func (m *Model) openStore() error {
@@ -105,7 +125,7 @@ func (m *Model) openStore() error {
 	return nil
 }
 
-func (m *Model) afterSetup() {
+func (m *Model) afterStartup() {
 	m.screen = scrBrowse
 	if m.start {
 		m.start = false
@@ -138,16 +158,25 @@ func (m *Model) beginNew() {
 
 func (m *Model) openForm(e *journal.Entry, isNew bool) {
 	m.form = newForm(e, isNew, m.styles)
-	m.form.resize(m.width, m.height)
+	m.form.resize(m.innerSize())
 	m.screen = scrForm
 	m.status, m.errMsg = "", ""
 }
 
-func (m *Model) openView(e *journal.Entry) {
+func (m *Model) openView(e *journal.Entry) tea.Cmd {
 	m.viewEntry = e
-	m.viewport = viewport.New(m.width, max(1, m.height-4))
-	m.viewport.SetContent(m.renderEntry(e))
+	w, h := m.innerSize()
+	m.viewport = viewport.New(w, h)
 	m.screen = scrView
+	if m.cfg.Typewriter && !m.noEffects {
+		m.reveal = 0
+		m.revealID++
+		m.viewport.SetContent(m.renderEntry(e, 0))
+		return revealTick(m.revealID)
+	}
+	m.reveal = -1
+	m.viewport.SetContent(m.renderEntry(e, -1))
+	return nil
 }
 
 // selectPath moves the browse cursor to the entry stored at path.
@@ -162,15 +191,36 @@ func (m *Model) selectPath(path string) {
 
 // Init implements tea.Model.
 func (m *Model) Init() tea.Cmd {
-	if m.screen == scrSetup {
-		return textinput.Blink
+	cmds := []tea.Cmd{clockTick()}
+	switch m.screen {
+	case scrSetup:
+		cmds = append(cmds, textinput.Blink)
+	case scrBoot:
+		cmds = append(cmds, bootTick())
 	}
-	return nil
+	return tea.Batch(cmds...)
 }
 
-type editorDoneMsg struct {
-	path string
-	err  error
+type (
+	editorDoneMsg struct {
+		path string
+		err  error
+	}
+	clockMsg  struct{}
+	bootMsg   struct{}
+	revealMsg struct{ id int }
+)
+
+func clockTick() tea.Cmd {
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return clockMsg{} })
+}
+
+func bootTick() tea.Cmd {
+	return tea.Tick(18*time.Millisecond, func(time.Time) tea.Msg { return bootMsg{} })
+}
+
+func revealTick(id int) tea.Cmd {
+	return tea.Tick(16*time.Millisecond, func(time.Time) tea.Msg { return revealMsg{id} })
 }
 
 // Update implements tea.Model.
@@ -178,14 +228,41 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		w, h := m.innerSize()
 		if m.form != nil {
-			m.form.resize(m.width, m.height)
+			m.form.resize(w, h)
 		}
 		if m.screen == scrView {
-			m.viewport.Width, m.viewport.Height = m.width, max(1, m.height-4)
-			m.viewport.SetContent(m.renderEntry(m.viewEntry))
+			m.viewport.Width, m.viewport.Height = w, h
+			m.viewport.SetContent(m.renderEntry(m.viewEntry, m.reveal))
 		}
 		return m, nil
+	case clockMsg:
+		return m, clockTick()
+	case bootMsg:
+		if m.screen != scrBoot {
+			return m, nil
+		}
+		if m.boot.step() {
+			m.boot = nil
+			m.afterStartup()
+			return m, nil
+		}
+		return m, bootTick()
+	case revealMsg:
+		if m.screen != scrView || msg.id != m.revealID || m.reveal < 0 {
+			return m, nil
+		}
+		total := m.entryRunes(m.viewEntry)
+		m.reveal += max(3, total/50)
+		if m.reveal >= total {
+			m.reveal = -1
+		}
+		m.viewport.SetContent(m.renderEntry(m.viewEntry, m.reveal))
+		if m.reveal < 0 {
+			return m, nil
+		}
+		return m, revealTick(m.revealID)
 	case editorDoneMsg:
 		m.reload()
 		m.selectPath(msg.path)
@@ -196,7 +273,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.screen == scrView {
 			if e, err := m.store.Load(msg.path); err == nil {
-				m.openView(e)
+				m.reveal = -1
+				m.viewEntry = e
+				m.viewport.SetContent(m.renderEntry(e, -1))
 			}
 		}
 		return m, nil
@@ -209,12 +288,20 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m.screen {
 	case scrSetup:
 		return m.updateSetup(msg)
+	case scrBoot:
+		if _, ok := msg.(tea.KeyMsg); ok {
+			m.boot = nil
+			m.afterStartup()
+		}
+		return m, nil
 	case scrChoose:
 		return m.updateChoose(msg)
 	case scrForm:
 		return m.updateForm(msg)
 	case scrView:
 		return m.updateView(msg)
+	case scrSettings:
+		return m.updateSettings(msg)
 	default:
 		return m.updateBrowse(msg)
 	}
@@ -243,7 +330,7 @@ func (m *Model) updateSetup(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.errMsg = ""
 			m.status = "Journal folder set to " + dir
-			m.afterSetup()
+			m.afterStartup()
 			return m, nil
 		}
 	}
@@ -279,6 +366,9 @@ func (m *Model) updateBrowse(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cursor = max(0, min(len(m.entries)-1, m.cursor+m.listHeight()))
 	case "n":
 		m.beginNew()
+	case "s":
+		m.settingsCursor = 0
+		m.screen = scrSettings
 	case "r":
 		m.reload()
 		m.status = "Reloaded"
@@ -289,7 +379,7 @@ func (m *Model) updateBrowse(msg tea.Msg) (tea.Model, tea.Cmd) {
 	sel := m.entries[m.cursor]
 	switch k.String() {
 	case "enter":
-		m.openView(sel)
+		return m, m.openView(sel)
 	case "e":
 		m.openForm(sel, false)
 	case "o":
@@ -353,8 +443,15 @@ func (m *Model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *Model) updateView(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if k, ok := msg.(tea.KeyMsg); ok {
+		if m.reveal >= 0 && k.String() != "esc" && k.String() != "q" {
+			// First key finishes the typewriter reveal.
+			m.reveal = -1
+			m.viewport.SetContent(m.renderEntry(m.viewEntry, -1))
+			return m, nil
+		}
 		switch k.String() {
 		case "esc", "q", "backspace":
+			m.reveal = -1
 			m.screen = scrBrowse
 			return m, nil
 		case "e":
@@ -369,6 +466,53 @@ func (m *Model) updateView(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// settings rows, in display order.
+const (
+	setTheme = iota
+	setBoot
+	setScanlines
+	setTypewriter
+	setCount
+)
+
+func (m *Model) updateSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
+	k, ok := msg.(tea.KeyMsg)
+	if !ok {
+		return m, nil
+	}
+	switch k.String() {
+	case "esc", "q", "s":
+		m.screen = scrBrowse
+		return m, nil
+	case "up", "k":
+		m.settingsCursor = max(0, m.settingsCursor-1)
+	case "down", "j":
+		m.settingsCursor = min(setCount-1, m.settingsCursor+1)
+	case "enter", " ", "left", "right", "h", "l":
+		switch m.settingsCursor {
+		case setTheme:
+			if m.cfg.Theme == config.ThemeAmber {
+				m.cfg.Theme = config.ThemeGreen
+			} else {
+				m.cfg.Theme = config.ThemeAmber
+			}
+			m.styles = NewStyles(m.cfg.Theme)
+		case setBoot:
+			m.cfg.SkipBoot = !m.cfg.SkipBoot
+		case setScanlines:
+			m.cfg.Scanlines = !m.cfg.Scanlines
+		case setTypewriter:
+			m.cfg.Typewriter = !m.cfg.Typewriter
+		}
+		if err := config.Save(m.cfg); err != nil {
+			m.errMsg = "Could not save settings: " + err.Error()
+		} else {
+			m.errMsg, m.status = "", "Settings saved"
+		}
+	}
+	return m, nil
+}
+
 func (m *Model) openEditor(path string) tea.Cmd {
 	cmd, err := editorCommand(m.cfg.Editor, path)
 	if err != nil {
@@ -380,7 +524,43 @@ func (m *Model) openEditor(path string) tea.Cmd {
 	})
 }
 
+// framed reports whether the terminal is big enough for the border frame.
+func (m *Model) framed() bool {
+	return m.width >= 50 && m.height >= 16
+}
+
+// innerSize is the space available to a screen's body.
+func (m *Model) innerSize() (int, int) {
+	if !m.framed() {
+		return max(10, m.width), max(3, m.height-2)
+	}
+	// Border (2) + padding (2) wide; border (2) + header, rule, status, help (4) tall.
+	return m.width - 4, m.height - 6
+}
+
 // listHeight is how many entry rows fit on the browse screen.
 func (m *Model) listHeight() int {
-	return max(1, m.height-6)
+	_, h := m.innerSize()
+	return max(1, h-2)
+}
+
+// fit pads or cuts s to exactly h lines.
+func fit(s string, h int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) > h {
+		lines = lines[:h]
+	}
+	for len(lines) < h {
+		lines = append(lines, "")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// spread puts left and right on one line of width w.
+func spread(left, right string, w int) string {
+	gap := w - lipgloss.Width(left) - lipgloss.Width(right)
+	if gap < 1 {
+		return truncate(left, max(1, w-lipgloss.Width(right)-1)) + " " + right
+	}
+	return left + strings.Repeat(" ", gap) + right
 }

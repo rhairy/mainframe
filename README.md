@@ -18,7 +18,7 @@ mainframe folder [path]  show or change the journal folder
 
 | Screen | Keys |
 | --- | --- |
-| Browse | `↑/↓` move · `enter` read · `e` edit · `o` open in your editor · `n` new · `q` quit |
+| Browse | `↑/↓` move · `enter` read · `e` edit · `o` open in your editor · `n` new · `s` settings · `q` quit |
 | Read | `↑/↓` scroll · `e` edit · `o` open in your editor · `esc` back |
 | Write/edit | `1`-`5` or `←/→` rate · `tab` next field · `ctrl+s` save · `esc` cancel |
 
@@ -28,6 +28,25 @@ mainframe folder [path]  show or change the journal folder
 On first run mainframe asks where to keep entries and remembers the answer in
 your config folder (`mainframe/config.json` under your OS config directory).
 Set `MAINFRAME_CONFIG` to use a different config file.
+
+## Look and feel
+
+mainframe draws an old phosphor-terminal screen: a dark background, green
+text (amber is available), a framed display with a clock, and a short boot
+log on start-up. Press `s` on the main screen to change:
+
+- **Phosphor colour:** green or amber
+- **Boot sequence:** on by default; any key skips it
+- **Scanlines:** darker alternate rows
+- **Typewriter text:** entries type themselves out when opened; any key shows all
+
+These settings are saved in the config file. Colours look best in a terminal
+with true-colour support, such as iTerm2, Ghostty or Windows Terminal; other
+terminals get the closest available colours.
+
+For real CRT glow, curvature and scanlines, run mainframe inside a terminal
+that emulates them, such as [cool-retro-term](https://github.com/Swordfish90/cool-retro-term)
+(macOS and Linux) or Windows Terminal with its retro terminal effect enabled.
 
 ## Entry format
 

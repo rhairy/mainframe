@@ -7,60 +7,112 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
+	"mainframe/internal/config"
 	"mainframe/internal/journal"
 )
 
 // View implements tea.Model.
 func (m *Model) View() string {
-	var body, help string
+	var body, help, section string
 	switch m.screen {
 	case scrSetup:
+		section = "SETUP"
 		body = m.viewSetup()
 		help = "enter confirm · esc quit"
+	case scrBoot:
+		section = "BOOT"
+		body = m.boot.view(m.styles)
+		help = "any key to skip"
 	case scrChoose:
+		section = "NEW ENTRY"
 		body = m.viewChoose()
 		help = "↑/↓ move · enter choose · e edit latest · n new · esc back"
 	case scrForm:
-		return m.form.view()
+		section = "WRITE"
+		body = m.form.view()
+		help = m.form.help()
 	case scrView:
+		section = "READ"
 		body = m.viewport.View()
 		help = "↑/↓ scroll · e edit · o open in editor · esc back"
+		if m.reveal >= 0 {
+			help = "any key to show all · esc back"
+		}
+	case scrSettings:
+		section = "SETTINGS"
+		body = m.viewSettings()
+		help = "↑/↓ move · enter toggle · esc back"
 	default:
+		section = "INDEX"
 		body = m.viewBrowse()
-		help = "↑/↓ move · enter read · e edit · o open in editor · n new · q quit"
+		help = "↑/↓ move · enter read · e edit · o editor · n new · s settings · q quit"
 	}
-	var foot string
+	return m.frame(section, body, help)
+}
+
+// frame draws the terminal chrome: a heavy border with a header bar,
+// a status line and key help, all on the phosphor background.
+func (m *Model) frame(section, body, help string) string {
+	st := m.styles
+	w, h := m.innerSize()
+
+	status := ""
 	switch {
 	case m.errMsg != "":
-		foot = m.styles.Error.Render(m.errMsg)
+		status = st.Error.Render(" " + m.errMsg + " ")
 	case m.status != "":
-		foot = m.styles.Status.Render(m.status)
+		status = st.Status.Render("» " + m.status)
 	}
-	return body + "\n" + foot + "\n" + m.styles.Help.Render(help)
+	right := ""
+	if m.store != nil {
+		right = st.Muted.Render(strings.ToUpper(plural(len(m.entries), "entry", "entries")))
+	}
+
+	if !m.framed() {
+		out := fit(body, h) + "\n" + spread(status, right, w) + "\n" + st.Help.Render(truncate(help, w))
+		return st.paintBackground(out, m.width, m.cfg.Scanlines)
+	}
+
+	clock := m.now().Format("2006-01-02  15:04:05")
+	header := spread(
+		st.Header.Render("MAINFRAME")+st.Muted.Render(" ▌ ")+st.Text.Render(section),
+		st.Muted.Render(clock), w)
+	rule := st.Border.Render(strings.Repeat("─", w))
+	inner := strings.Join([]string{
+		header,
+		rule,
+		fit(body, h),
+		spread(status, right, w),
+		st.Help.Render(truncate(help, w)),
+	}, "\n")
+
+	box := lipgloss.NewStyle().
+		Border(lipgloss.ThickBorder()).
+		BorderForeground(st.pal.dim).
+		Padding(0, 1).
+		Width(m.width - 2).
+		Render(inner)
+	return st.paintBackground(box, m.width, m.cfg.Scanlines)
 }
 
 func (m *Model) viewSetup() string {
 	st := m.styles
-	return st.Header.Render("MAINFRAME · first-time setup") + "\n\n" +
-		"Where should journal entries be stored?\n\n" +
+	return "\n" + st.Title.Render("FIRST-TIME SETUP") + "\n\n" +
+		st.Text.Render("Where should journal entries be stored?") + "\n\n" +
 		m.setupInput.View() + "\n"
 }
 
 func (m *Model) viewChoose() string {
 	st := m.styles
 	var b strings.Builder
-	b.WriteString(st.Header.Render("You already have an entry for today") + "\n\n")
+	b.WriteString(st.Title.Render("AN ENTRY FOR TODAY ALREADY EXISTS") + "\n\n")
 	rows := make([]string, 0, len(m.today)+1)
 	for _, e := range m.today {
 		rows = append(rows, fmt.Sprintf("Edit the %s entry  %s", e.Date.Format("3:04 PM"), firstLine(e.Mood)))
 	}
 	rows = append(rows, "Write a new entry")
 	for i, r := range rows {
-		if i == m.chooseCursor {
-			b.WriteString(st.Selected.Render("> "+r) + "\n")
-		} else {
-			b.WriteString("  " + r + "\n")
-		}
+		b.WriteString(m.row(r, i == m.chooseCursor) + "\n")
 	}
 	return b.String()
 }
@@ -68,10 +120,9 @@ func (m *Model) viewChoose() string {
 func (m *Model) viewBrowse() string {
 	st := m.styles
 	var b strings.Builder
-	b.WriteString(st.Header.Render("MAINFRAME · journal") + "  " +
-		st.Muted.Render(fmt.Sprintf("%s · %s", plural(len(m.entries), "entry", "entries"), m.cfg.JournalDir)) + "\n\n")
+	b.WriteString(st.Label.Render("  DATE             TIME       RATING  MOOD") + "\n")
 	if len(m.entries) == 0 {
-		b.WriteString(st.Muted.Render("No entries yet. Press n to write your first one.") + "\n")
+		b.WriteString("\n" + st.Muted.Render("No entries on file. Press n to write the first one.") + "\n")
 		return b.String()
 	}
 
@@ -85,40 +136,99 @@ func (m *Model) viewBrowse() string {
 	end := min(len(m.entries), m.offset+h)
 	for i := m.offset; i < end; i++ {
 		e := m.entries[i]
-		row := fmt.Sprintf("%s  %-9s  %s %s  %s",
-			e.Date.Format("Mon Jan 02 2006"), e.Date.Format("3:04 PM"),
+		row := fmt.Sprintf("%s  %-9s  %s %s   %s",
+			strings.ToUpper(e.Date.Format("Mon Jan 02 2006")), e.Date.Format("3:04 PM"),
 			rating("H", e.Happiness), rating("E", e.Energy), firstLine(e.Mood))
-		row = truncate(row, m.width-2)
-		if i == m.cursor {
-			b.WriteString(st.Selected.Render("> "+row) + "\n")
-		} else {
-			b.WriteString("  " + row + "\n")
-		}
+		b.WriteString(m.row(row, i == m.cursor) + "\n")
+	}
+	if end < len(m.entries) {
+		b.WriteString(st.Muted.Render(fmt.Sprintf("  ▼ %d more", len(m.entries)-end)) + "\n")
 	}
 	return b.String()
 }
 
-func (m *Model) renderEntry(e *journal.Entry) string {
+func (m *Model) viewSettings() string {
 	st := m.styles
-	w := max(20, m.width-2)
-	wrap := lipgloss.NewStyle().Width(w)
+	onOff := func(b bool) string {
+		if b {
+			return "ON"
+		}
+		return "OFF"
+	}
+	theme := "GREEN"
+	if m.cfg.Theme == config.ThemeAmber {
+		theme = "AMBER"
+	}
+	rows := [setCount][2]string{
+		setTheme:      {"Phosphor colour", theme},
+		setBoot:       {"Boot sequence", onOff(!m.cfg.SkipBoot)},
+		setScanlines:  {"Scanlines", onOff(m.cfg.Scanlines)},
+		setTypewriter: {"Typewriter text", onOff(m.cfg.Typewriter)},
+	}
 	var b strings.Builder
-	b.WriteString(st.Title.Render(e.Title()) + "  " +
+	b.WriteString(st.Title.Render("DISPLAY SETTINGS") + "\n\n")
+	for i, r := range rows {
+		b.WriteString(m.row(fmt.Sprintf("%-18s [%s]", r[0], r[1]), i == m.settingsCursor) + "\n")
+	}
+	b.WriteString("\n" + st.Muted.Render("For real CRT glow and curvature, run mainframe inside cool-retro-term.") + "\n")
+	b.WriteString(st.Muted.Render("Journal folder: "+m.cfg.JournalDir) + "\n")
+	return b.String()
+}
+
+// row renders a selectable list row, highlighted when selected.
+func (m *Model) row(text string, selected bool) string {
+	w, _ := m.innerSize()
+	text = truncate(text, w-2)
+	if selected {
+		pad := max(0, w-2-lipgloss.Width(text))
+		return m.styles.Selected.Render("▶ " + text + strings.Repeat(" ", pad))
+	}
+	return "  " + m.styles.Text.Render(text)
+}
+
+// entryRunes is the length of the text the typewriter reveals.
+func (m *Model) entryRunes(e *journal.Entry) int {
+	return len([]rune(e.Mood)) + len([]rune(e.Happened)) + len([]rune(e.OnMind))
+}
+
+// renderEntry draws an entry for reading. budget limits how many runes of
+// the three sections are shown (typewriter effect); -1 shows everything.
+func (m *Model) renderEntry(e *journal.Entry, budget int) string {
+	st := m.styles
+	w, _ := m.innerSize()
+	wrap := st.Text.Width(max(20, w))
+	var b strings.Builder
+	b.WriteString(st.Title.Render(strings.ToUpper(e.Title())) + "  " +
 		st.Muted.Render(e.Date.Format("3:04 PM")+" · "+filepath.Base(e.Path)) + "\n")
 	if r := e.Ratings(); r != "" {
-		b.WriteString(st.Status.Render(r) + "\n")
+		b.WriteString(st.Status.Render(strings.ToUpper(r)) + "\n")
 	}
 	for _, s := range [][2]string{
 		{journal.HeadingMood, e.Mood},
 		{journal.HeadingHappened, e.Happened},
 		{journal.HeadingOnMind, e.OnMind},
 	} {
-		b.WriteString("\n" + st.Label.Render(s[0]) + "\n")
+		b.WriteString("\n" + st.Label.Render(strings.ToUpper(s[0])) + "\n")
 		text := s[1]
-		if text == "" {
-			text = st.Muted.Render("(empty)")
+		if budget < 0 {
+			if text == "" {
+				b.WriteString(st.Muted.Render("(empty)") + "\n")
+			} else {
+				b.WriteString(wrap.Render(text) + "\n")
+			}
+			continue
 		}
-		b.WriteString(wrap.Render(text) + "\n")
+		r := []rune(text)
+		n := min(budget, len(r))
+		budget -= n
+		if n < len(r) {
+			// Still typing this section: show a block cursor and stop.
+			b.WriteString(wrap.Render(string(r[:n])) + st.Selected.Render(" ") + "\n")
+			return b.String()
+		}
+		if text != "" {
+			b.WriteString(wrap.Render(text) + "\n")
+		}
 	}
 	return b.String()
 }

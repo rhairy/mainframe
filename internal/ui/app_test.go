@@ -22,6 +22,7 @@ func newTestModel(t *testing.T, startNew bool) (*Model, string) {
 		Config:     config.Config{JournalDir: dir, Theme: config.ThemeGreen},
 		Configured: true,
 		StartNew:   startNew,
+		NoEffects:  true,
 		Now:        func() time.Time { return fixedNow },
 	})
 	if err != nil {
@@ -145,4 +146,49 @@ func TestBrowseAndView(t *testing.T) {
 	if m.screen != scrBrowse {
 		t.Fatal("esc should return to browse")
 	}
+}
+
+func TestSettingsToggleAndSave(t *testing.T) {
+	t.Setenv("MAINFRAME_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	m, _ := newTestModel(t, false)
+	keys(m, "s", "enter") // theme -> amber
+	if m.cfg.Theme != config.ThemeAmber {
+		t.Fatal("theme should toggle to amber")
+	}
+	keys(m, "down", "down", "enter") // scanlines on
+	if !m.cfg.Scanlines {
+		t.Fatal("scanlines should toggle on")
+	}
+	saved, ok, err := config.Load()
+	if err != nil || !ok || saved.Theme != config.ThemeAmber || !saved.Scanlines {
+		t.Fatalf("settings not saved: %+v %v %v", saved, ok, err)
+	}
+	keys(m, "esc")
+	if m.screen != scrBrowse {
+		t.Fatal("esc should return to browse")
+	}
+}
+
+func TestTypewriterReveal(t *testing.T) {
+	m, _ := newTestModel(t, false)
+	e := &journal.Entry{Date: fixedNow, Mood: "Calm", Happened: "A long day of work", OnMind: "Rest"}
+	partial := m.renderEntry(e, 6)
+	if !strings.Contains(partial, "Calm") || strings.Contains(partial, "A long day") || strings.Contains(partial, "Rest") {
+		t.Fatalf("partial reveal wrong:\n%s", partial)
+	}
+	full := m.renderEntry(e, -1)
+	if !strings.Contains(full, "A long day of work") || !strings.Contains(full, "Rest") {
+		t.Fatalf("full render wrong:\n%s", full)
+	}
+}
+
+func TestBootFinishes(t *testing.T) {
+	m, _ := newTestModel(t, false)
+	b := newBoot(m)
+	for i := 0; i < 2000; i++ {
+		if b.step() {
+			return
+		}
+	}
+	t.Fatal("boot sequence never finished")
 }
