@@ -110,3 +110,18 @@ func (s *Store) List() ([]*Entry, []error) {
 	})
 	return entries, errs
 }
+
+// EntriesOn returns the entries dated on the same local calendar day as t,
+// oldest first.
+func (s *Store) EntriesOn(t time.Time) []*Entry {
+	all, _ := s.List()
+	y, m, d := t.Local().Date()
+	var out []*Entry
+	for i := len(all) - 1; i >= 0; i-- {
+		ey, em, ed := all[i].Date.Local().Date()
+		if ey == y && em == m && ed == d {
+			out = append(out, all[i])
+		}
+	}
+	return out
+}

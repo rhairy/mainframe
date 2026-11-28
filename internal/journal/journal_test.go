@@ -53,6 +53,10 @@ func TestSaveNamesAndList(t *testing.T) {
 		t.Fatalf("unexpected order: %v", entries)
 	}
 
+	if today := s.EntriesOn(d2); len(today) != 2 || !today[0].Date.Equal(d2) || !today[1].Date.Equal(d3) {
+		t.Fatalf("EntriesOn: %v", today)
+	}
+
 	// Editing overwrites in place.
 	entries[0].Mood = "tired"
 	if err := s.Save(entries[0]); err != nil {

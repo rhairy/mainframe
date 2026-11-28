@@ -3,9 +3,11 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -127,28 +129,43 @@ func list(store *journal.Store, out io.Writer) error {
 		return nil
 	}
 	for _, e := range entries {
-		mood := e.Mood
-		if i := strings.IndexByte(mood, '\n'); i >= 0 {
-			mood = mood[:i]
-		}
-		fmt.Fprintf(out, "%s  %-28s  %s\n", e.Date.Format("2006-01-02 15:04"), e.Title(), mood)
+		mood := firstLine(e.Mood)
+		fmt.Fprintf(out, "%s  %-28s  %-3s %-3s %s\n", e.Date.Format("2006-01-02 15:04"), e.Title(),
+			rating("H", e.Happiness), rating("E", e.Energy), mood)
 	}
 	return nil
 }
 
 // newEntry is a plain-text prompt flow. Step 2 replaces it with the full-screen UI.
+// If today already has entries, it offers to edit one of them instead.
 func newEntry(store *journal.Store, in *bufio.Reader, out io.Writer) error {
-	e := journal.NewEntry(time.Now())
-	fmt.Fprintf(out, "New entry: %s\n", e.Title())
-	fmt.Fprintln(out, "Finish each answer with an empty line.")
-	var err error
-	if e.Mood, err = prompt(in, out, journal.HeadingMood); err != nil {
+	now := time.Now()
+	e, err := chooseTodayEntry(store, now, in, out)
+	if err != nil {
 		return err
 	}
-	if e.Happened, err = prompt(in, out, journal.HeadingHappened); err != nil {
+	editing := e != nil
+	if editing {
+		fmt.Fprintf(out, "\nEditing entry: %s\n", e.Title())
+		fmt.Fprintln(out, "Press Enter to keep an answer as it is. Finish each new answer with an empty line.")
+	} else {
+		e = journal.NewEntry(now)
+		fmt.Fprintf(out, "New entry: %s\n", e.Title())
+		fmt.Fprintln(out, "Finish each answer with an empty line.")
+	}
+	if e.Happiness, err = promptRating(in, out, "Happiness", e.Happiness); err != nil {
 		return err
 	}
-	if e.OnMind, err = prompt(in, out, journal.HeadingOnMind); err != nil {
+	if e.Energy, err = promptRating(in, out, "Energy", e.Energy); err != nil {
+		return err
+	}
+	if e.Mood, err = prompt(in, out, journal.HeadingMood, e.Mood); err != nil {
+		return err
+	}
+	if e.Happened, err = prompt(in, out, journal.HeadingHappened, e.Happened); err != nil {
+		return err
+	}
+	if e.OnMind, err = prompt(in, out, journal.HeadingOnMind, e.OnMind); err != nil {
 		return err
 	}
 	if err := store.Save(e); err != nil {
@@ -158,8 +175,95 @@ func newEntry(store *journal.Store, in *bufio.Reader, out io.Writer) error {
 	return nil
 }
 
-func prompt(in *bufio.Reader, out io.Writer, label string) (string, error) {
-	fmt.Fprintf(out, "\n%s?\n> ", label)
+// chooseTodayEntry returns an existing entry from today to edit, or nil to
+// write a new one.
+func chooseTodayEntry(store *journal.Store, now time.Time, in *bufio.Reader, out io.Writer) (*journal.Entry, error) {
+	today := store.EntriesOn(now)
+	if len(today) == 0 {
+		return nil, nil
+	}
+	if len(today) == 1 {
+		fmt.Fprintf(out, "You already have an entry for today (%s).\n", today[0].Date.Format("3:04 PM"))
+	} else {
+		fmt.Fprintf(out, "You already have %d entries for today:\n", len(today))
+		for i, e := range today {
+			fmt.Fprintf(out, "  %d) %s  %s\n", i+1, e.Date.Format("3:04 PM"), firstLine(e.Mood))
+		}
+	}
+	for {
+		fmt.Fprint(out, "[e]dit existing or [n]ew entry? ")
+		line, err := in.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "e", "edit":
+			if len(today) == 1 {
+				return today[0], nil
+			}
+			return pickEntry(today, in, out)
+		case "n", "new":
+			return nil, nil
+		}
+		if err == io.EOF {
+			return nil, errors.New("no choice made")
+		}
+	}
+}
+
+func pickEntry(entries []*journal.Entry, in *bufio.Reader, out io.Writer) (*journal.Entry, error) {
+	for {
+		fmt.Fprintf(out, "Which one (1-%d)? ", len(entries))
+		line, err := in.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
+		if n, cerr := strconv.Atoi(strings.TrimSpace(line)); cerr == nil && n >= 1 && n <= len(entries) {
+			return entries[n-1], nil
+		}
+		if err == io.EOF {
+			return nil, errors.New("no entry chosen")
+		}
+	}
+}
+
+// promptRating asks for a 1 to 5 rating until a valid one is given.
+// An empty answer keeps current (0 means unrated).
+func promptRating(in *bufio.Reader, out io.Writer, label string, current int) (int, error) {
+	for {
+		if current > 0 {
+			fmt.Fprintf(out, "\n%s (1-%d) [%d]? ", label, journal.MaxRating, current)
+		} else {
+			fmt.Fprintf(out, "\n%s (1-%d)? ", label, journal.MaxRating)
+		}
+		line, err := in.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return 0, err
+		}
+		if strings.TrimSpace(line) == "" {
+			return current, nil
+		}
+		n, perr := journal.ParseRating(line)
+		if perr == nil {
+			return n, nil
+		}
+		if err == io.EOF {
+			return 0, perr
+		}
+		fmt.Fprintln(out, perr)
+	}
+}
+
+// prompt reads a multi-line answer ended by an empty line. An empty answer
+// keeps current.
+func prompt(in *bufio.Reader, out io.Writer, label, current string) (string, error) {
+	fmt.Fprintf(out, "\n%s?\n", label)
+	if current != "" {
+		for _, l := range strings.Split(current, "\n") {
+			fmt.Fprintf(out, "  | %s\n", l)
+		}
+	}
+	fmt.Fprint(out, "> ")
 	var lines []string
 	for {
 		line, err := in.ReadString('\n')
@@ -175,5 +279,22 @@ func prompt(in *bufio.Reader, out io.Writer, label string) (string, error) {
 		}
 		fmt.Fprint(out, "> ")
 	}
+	if len(lines) == 0 {
+		return current, nil
+	}
 	return strings.TrimSpace(strings.Join(lines, "\n")), nil
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+func rating(prefix string, n int) string {
+	if n == 0 {
+		return prefix + "-"
+	}
+	return fmt.Sprintf("%s%d", prefix, n)
 }
