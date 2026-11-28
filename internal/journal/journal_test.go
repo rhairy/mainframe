@@ -10,16 +10,18 @@ import (
 func TestRoundTrip(t *testing.T) {
 	loc := time.FixedZone("CST", -6*3600)
 	e := &Entry{
-		Date:     time.Date(2026, 11, 28, 13, 30, 0, 0, loc),
-		Mood:     "Steady",
-		Happened: "Started a project.\n\nIt went well.",
-		OnMind:   "Lots of things.",
+		Date:      time.Date(2026, 11, 28, 13, 30, 0, 0, loc),
+		Happiness: 4,
+		Energy:    2,
+		Mood:      "Steady",
+		Happened:  "Started a project.\n\nIt went well.",
+		OnMind:    "Lots of things.",
 	}
 	got, err := Parse(e.Markdown(), time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Date.Equal(e.Date) || got.Mood != e.Mood || got.Happened != e.Happened || got.OnMind != e.OnMind {
+	if !got.Date.Equal(e.Date) || got.Happiness != 4 || got.Energy != 2 || got.Mood != e.Mood || got.Happened != e.Happened || got.OnMind != e.OnMind {
 		t.Fatalf("round trip mismatch:\nwant %+v\ngot  %+v", e, got)
 	}
 }
@@ -59,5 +61,18 @@ func TestSaveNamesAndList(t *testing.T) {
 	again, _ := s.List()
 	if len(again) != 3 || again[0].Mood != "tired" {
 		t.Fatalf("edit not saved in place: %v", again)
+	}
+}
+
+func TestParseRating(t *testing.T) {
+	for _, ok := range []string{"1", " 5 ", "3"} {
+		if _, err := ParseRating(ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "0", "6", "x", "2.5"} {
+		if _, err := ParseRating(bad); err == nil {
+			t.Errorf("%q: expected error", bad)
+		}
 	}
 }

@@ -4,6 +4,7 @@ package journal
 import (
 	"bufio"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -17,7 +18,12 @@ const (
 
 // Entry is a single journal entry.
 type Entry struct {
-	Date     time.Time
+	Date time.Time
+
+	// Happiness and Energy are ratings from 1 to 5. Zero means not rated.
+	Happiness int
+	Energy    int
+
 	Mood     string
 	Happened string
 	OnMind   string
@@ -36,13 +42,46 @@ func (e *Entry) Title() string {
 	return e.Date.Format("Monday, January 2, 2006")
 }
 
+// MaxRating is the top of the happiness and energy scales.
+const MaxRating = 5
+
+// Ratings is a one-line summary such as "Happiness: 4/5 · Energy: 3/5".
+func (e *Entry) Ratings() string {
+	var parts []string
+	if e.Happiness > 0 {
+		parts = append(parts, fmt.Sprintf("Happiness: %d/%d", e.Happiness, MaxRating))
+	}
+	if e.Energy > 0 {
+		parts = append(parts, fmt.Sprintf("Energy: %d/%d", e.Energy, MaxRating))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// ParseRating validates a 1 to 5 rating typed by the user.
+func ParseRating(s string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < 1 || n > MaxRating {
+		return 0, fmt.Errorf("enter a number from 1 to %d", MaxRating)
+	}
+	return n, nil
+}
+
 // Markdown renders the entry as a markdown document with YAML front matter.
 func (e *Entry) Markdown() string {
 	var b strings.Builder
 	b.WriteString("---\n")
 	fmt.Fprintf(&b, "date: %s\n", e.Date.Format(time.RFC3339))
+	if e.Happiness > 0 {
+		fmt.Fprintf(&b, "happiness: %d\n", e.Happiness)
+	}
+	if e.Energy > 0 {
+		fmt.Fprintf(&b, "energy: %d\n", e.Energy)
+	}
 	b.WriteString("---\n\n")
 	fmt.Fprintf(&b, "# %s\n", e.Title())
+	if r := e.Ratings(); r != "" {
+		fmt.Fprintf(&b, "\n%s\n", r)
+	}
 	writeSection(&b, HeadingMood, e.Mood)
 	writeSection(&b, HeadingHappened, e.Happened)
 	writeSection(&b, HeadingOnMind, e.OnMind)
@@ -88,12 +127,22 @@ func Parse(md string, fallback time.Time) (*Entry, error) {
 				inFront = false
 				continue
 			}
-			if k, v, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(k) == "date" {
-				t, err := time.Parse(time.RFC3339, strings.TrimSpace(v))
+			k, v, ok := strings.Cut(line, ":")
+			if !ok {
+				continue
+			}
+			v = strings.TrimSpace(v)
+			switch strings.TrimSpace(k) {
+			case "date":
+				t, err := time.Parse(time.RFC3339, v)
 				if err != nil {
 					return nil, fmt.Errorf("parse date: %w", err)
 				}
 				e.Date = t
+			case "happiness":
+				e.Happiness, _ = ParseRating(v)
+			case "energy":
+				e.Energy, _ = ParseRating(v)
 			}
 			continue
 		}
