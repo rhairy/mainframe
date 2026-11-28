@@ -66,7 +66,7 @@ func (b *bootSeq) view(st Styles) string {
 		}
 		out.WriteString(st.Text.Render(text))
 		if i == b.line || (b.line == len(b.lines) && i == len(b.lines)-1) {
-			out.WriteString(st.Selected.Render(" "))
+			out.WriteString(st.Selected.Render(st.Block))
 		}
 		out.WriteString("\n")
 	}

@@ -22,6 +22,11 @@ func (m *Model) View() string {
 	case scrBoot:
 		section = "BOOT"
 		body = m.boot.view(m.styles)
+		if m.styles.lofi {
+			if w, _ := m.innerSize(); m.styles.logo(w) != "" {
+				body = m.styles.logo(w) + "\n\n" + body
+			}
+		}
 		help = "any key to skip"
 	case scrChoose:
 		section = "NEW ENTRY"
@@ -68,26 +73,31 @@ func (m *Model) frame(section, body, help string) string {
 		right = st.Muted.Render(strings.ToUpper(plural(len(m.entries), "entry", "entries")))
 	}
 
+	body = fit(body, h)
+	if m.cfg.Noise && m.screen != scrForm {
+		body = st.addNoise(body, w, m.noiseSeed)
+	}
+
 	if !m.framed() {
-		out := fit(body, h) + "\n" + spread(status, right, w) + "\n" + st.Help.Render(truncate(help, w))
+		out := body + "\n" + spread(status, right, w) + "\n" + st.Help.Render(truncate(help, w))
 		return st.paintBackground(out, m.width, m.cfg.Scanlines)
 	}
 
 	clock := m.now().Format("2006-01-02  15:04:05")
 	header := spread(
-		st.Header.Render("MAINFRAME")+st.Muted.Render(" ▌ ")+st.Text.Render(section),
+		st.Header.Render("MAINFRAME")+st.Muted.Render(st.Sep)+st.Text.Render(section),
 		st.Muted.Render(clock), w)
-	rule := st.Border.Render(strings.Repeat("─", w))
+	rule := st.Border.Render(strings.Repeat(st.RuleChar, w))
 	inner := strings.Join([]string{
 		header,
 		rule,
-		fit(body, h),
+		body,
 		spread(status, right, w),
 		st.Help.Render(truncate(help, w)),
 	}, "\n")
 
 	box := lipgloss.NewStyle().
-		Border(lipgloss.ThickBorder()).
+		Border(st.FrameBorder).
 		BorderForeground(st.pal.dim).
 		Padding(0, 1).
 		Width(m.width - 2).
@@ -120,6 +130,11 @@ func (m *Model) viewChoose() string {
 func (m *Model) viewBrowse() string {
 	st := m.styles
 	var b strings.Builder
+	if w, h := m.innerSize(); st.lofi && h >= 18 {
+		if lg := st.logo(w); lg != "" {
+			b.WriteString(lg + "\n\n")
+		}
+	}
 	b.WriteString(st.Label.Render("  DATE             TIME       RATING  MOOD") + "\n")
 	if len(m.entries) == 0 {
 		b.WriteString("\n" + st.Muted.Render("No entries on file. Press n to write the first one.") + "\n")
@@ -155,12 +170,18 @@ func (m *Model) viewSettings() string {
 		}
 		return "OFF"
 	}
+	style := "CRT"
+	if m.cfg.LoFi {
+		style = "LO-FI"
+	}
 	theme := "GREEN"
 	if m.cfg.Theme == config.ThemeAmber {
 		theme = "AMBER"
 	}
 	rows := [setCount][2]string{
 		setTheme:      {"Phosphor colour", theme},
+		setLoFi:       {"Style", style},
+		setNoise:      {"Signal noise", onOff(m.cfg.Noise)},
 		setBoot:       {"Boot sequence", onOff(!m.cfg.SkipBoot)},
 		setScanlines:  {"Scanlines", onOff(m.cfg.Scanlines)},
 		setTypewriter: {"Typewriter text", onOff(m.cfg.Typewriter)},
@@ -181,7 +202,8 @@ func (m *Model) row(text string, selected bool) string {
 	text = truncate(text, w-2)
 	if selected {
 		pad := max(0, w-2-lipgloss.Width(text))
-		return m.styles.Selected.Render("▶ " + text + strings.Repeat(" ", pad))
+		st := m.styles
+		return st.Selected.Render(st.Pointer + text + strings.Repeat(st.Fill, pad))
 	}
 	return "  " + m.styles.Text.Render(text)
 }
@@ -223,7 +245,7 @@ func (m *Model) renderEntry(e *journal.Entry, budget int) string {
 		budget -= n
 		if n < len(r) {
 			// Still typing this section: show a block cursor and stop.
-			b.WriteString(wrap.Render(string(r[:n])) + st.Selected.Render(" ") + "\n")
+			b.WriteString(wrap.Render(string(r[:n])) + st.Selected.Render(st.Block) + "\n")
 			return b.String()
 		}
 		if text != "" {

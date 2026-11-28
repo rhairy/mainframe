@@ -69,6 +69,9 @@ type Model struct {
 	reveal    int // typewriter: runes shown so far, -1 when complete
 	revealID  int
 
+	noiseSeed    int64
+	noiseRunning bool
+
 	settingsCursor int
 }
 
@@ -79,7 +82,7 @@ func New(opts Options) (*Model, error) {
 	}
 	m := &Model{
 		cfg:       opts.Config,
-		styles:    NewStyles(opts.Config.Theme),
+		styles:    NewStyles(opts.Config.Theme, opts.Config.LoFi),
 		now:       opts.Now,
 		start:     opts.StartNew,
 		noEffects: opts.NoEffects,
@@ -192,6 +195,9 @@ func (m *Model) selectPath(path string) {
 // Init implements tea.Model.
 func (m *Model) Init() tea.Cmd {
 	cmds := []tea.Cmd{clockTick()}
+	if m.cfg.Noise {
+		cmds = append(cmds, m.startNoise())
+	}
 	switch m.screen {
 	case scrSetup:
 		cmds = append(cmds, textinput.Blink)
@@ -207,12 +213,26 @@ type (
 		err  error
 	}
 	clockMsg  struct{}
+	noiseMsg  struct{}
 	bootMsg   struct{}
 	revealMsg struct{ id int }
 )
 
 func clockTick() tea.Cmd {
 	return tea.Tick(time.Second, func(time.Time) tea.Msg { return clockMsg{} })
+}
+
+func noiseTick() tea.Cmd {
+	return tea.Tick(140*time.Millisecond, func(time.Time) tea.Msg { return noiseMsg{} })
+}
+
+// startNoise begins the static animation if it isn't already running.
+func (m *Model) startNoise() tea.Cmd {
+	if m.noiseRunning || m.noEffects {
+		return nil
+	}
+	m.noiseRunning = true
+	return noiseTick()
 }
 
 func bootTick() tea.Cmd {
@@ -239,6 +259,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case clockMsg:
 		return m, clockTick()
+	case noiseMsg:
+		if !m.cfg.Noise {
+			m.noiseRunning = false
+			return m, nil
+		}
+		m.noiseSeed++
+		return m, noiseTick()
 	case bootMsg:
 		if m.screen != scrBoot {
 			return m, nil
@@ -469,13 +496,15 @@ func (m *Model) updateView(msg tea.Msg) (tea.Model, tea.Cmd) {
 // settings rows, in display order.
 const (
 	setTheme = iota
+	setLoFi
 	setBoot
 	setScanlines
 	setTypewriter
+	setNoise
 	setCount
 )
 
-func (m *Model) updateSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m *Model) updateSettings(msg tea.Msg) (_ tea.Model, cmd tea.Cmd) {
 	k, ok := msg.(tea.KeyMsg)
 	if !ok {
 		return m, nil
@@ -496,13 +525,21 @@ func (m *Model) updateSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else {
 				m.cfg.Theme = config.ThemeAmber
 			}
-			m.styles = NewStyles(m.cfg.Theme)
+			m.styles = NewStyles(m.cfg.Theme, m.cfg.LoFi)
 		case setBoot:
 			m.cfg.SkipBoot = !m.cfg.SkipBoot
 		case setScanlines:
 			m.cfg.Scanlines = !m.cfg.Scanlines
 		case setTypewriter:
 			m.cfg.Typewriter = !m.cfg.Typewriter
+		case setLoFi:
+			m.cfg.LoFi = !m.cfg.LoFi
+			m.styles = NewStyles(m.cfg.Theme, m.cfg.LoFi)
+		case setNoise:
+			m.cfg.Noise = !m.cfg.Noise
+			if m.cfg.Noise {
+				defer func() { cmd = m.startNoise() }()
+			}
 		}
 		if err := config.Save(m.cfg); err != nil {
 			m.errMsg = "Could not save settings: " + err.Error()
@@ -510,7 +547,7 @@ func (m *Model) updateSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.errMsg, m.status = "", "Settings saved"
 		}
 	}
-	return m, nil
+	return m, cmd
 }
 
 func (m *Model) openEditor(path string) tea.Cmd {

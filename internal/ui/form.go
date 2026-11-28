@@ -239,21 +239,37 @@ func (f *form) help() string {
 }
 
 func (f *form) ratingBar(n int, focused bool) string {
-	var parts []string
-	for i := 1; i <= journal.MaxRating; i++ {
-		cell := fmt.Sprintf(" %d ", i)
-		switch {
-		case i <= n && focused:
-			parts = append(parts, f.styles.Selected.Render(cell))
-		case i <= n:
-			parts = append(parts, f.styles.Focused.Render(cell))
-		default:
-			parts = append(parts, f.styles.Muted.Render(cell))
+	st := f.styles
+	var out string
+	if st.lofi {
+		// Dithered bar: █████ filled, ░ empty.
+		filled := strings.Repeat(st.BarOn, n*2)
+		empty := strings.Repeat(st.BarOff, (journal.MaxRating-n)*2)
+		bar := st.Text
+		if focused {
+			bar = st.Focused
 		}
+		out = bar.Render(filled) + st.Muted.Render(empty)
+		if n > 0 {
+			out += st.Text.Render(fmt.Sprintf(" %d/%d", n, journal.MaxRating))
+		}
+	} else {
+		var parts []string
+		for i := 1; i <= journal.MaxRating; i++ {
+			cell := fmt.Sprintf(" %d ", i)
+			switch {
+			case i <= n && focused:
+				parts = append(parts, st.Selected.Render(cell))
+			case i <= n:
+				parts = append(parts, st.Focused.Render(cell))
+			default:
+				parts = append(parts, st.Muted.Render(cell))
+			}
+		}
+		out = strings.Join(parts, " ")
 	}
-	out := strings.Join(parts, " ")
 	if n == 0 {
-		out += f.styles.Muted.Render("  NOT RATED")
+		out += st.Muted.Render("  NOT RATED")
 	}
 	return out
 }

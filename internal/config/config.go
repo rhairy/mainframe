@@ -28,6 +28,11 @@ type Config struct {
 	SkipBoot   bool `json:"skip_boot,omitempty"`
 	Scanlines  bool `json:"scanlines,omitempty"`
 	Typewriter bool `json:"typewriter,omitempty"`
+
+	// LoFi switches to the rougher look: ASCII borders, dithered blocks,
+	// washed-out colours and a block-letter logo. Noise adds drifting static.
+	LoFi  bool `json:"lofi,omitempty"`
+	Noise bool `json:"noise,omitempty"`
 }
 
 // Path returns the config file location, honouring MAINFRAME_CONFIG.

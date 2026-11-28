@@ -36,9 +36,13 @@ text (amber is available), a framed display with a clock, and a short boot
 log on start-up. Press `s` on the main screen to change:
 
 - **Phosphor colour:** green or amber
+- **Style:** CRT (clean phosphor screen) or LO-FI (ASCII borders, dithered
+  blocks, washed-out colours and a block-letter logo)
 - **Boot sequence:** on by default; any key skips it
 - **Scanlines:** darker alternate rows
 - **Typewriter text:** entries type themselves out when opened; any key shows all
+- **Signal noise:** faint static drifting in empty space, with the odd glitch
+  (never shown while writing)
 
 These settings are saved in the config file. Colours look best in a terminal
 with true-colour support, such as iTerm2, Ghostty or Windows Terminal; other

@@ -155,12 +155,16 @@ func TestSettingsToggleAndSave(t *testing.T) {
 	if m.cfg.Theme != config.ThemeAmber {
 		t.Fatal("theme should toggle to amber")
 	}
+	keys(m, "down", "enter") // style -> lo-fi
+	if !m.cfg.LoFi || !m.styles.lofi {
+		t.Fatal("lo-fi style should toggle on")
+	}
 	keys(m, "down", "down", "enter") // scanlines on
 	if !m.cfg.Scanlines {
 		t.Fatal("scanlines should toggle on")
 	}
 	saved, ok, err := config.Load()
-	if err != nil || !ok || saved.Theme != config.ThemeAmber || !saved.Scanlines {
+	if err != nil || !ok || saved.Theme != config.ThemeAmber || !saved.Scanlines || !saved.LoFi {
 		t.Fatalf("settings not saved: %+v %v %v", saved, ok, err)
 	}
 	keys(m, "esc")
@@ -191,4 +195,25 @@ func TestBootFinishes(t *testing.T) {
 		}
 	}
 	t.Fatal("boot sequence never finished")
+}
+
+func TestNoiseKeepsText(t *testing.T) {
+	st := NewStyles(config.ThemeGreen, true)
+	body := "HELLO WORLD\n\nsecond line"
+	for seed := int64(0); seed < 50; seed++ {
+		out := st.addNoise(body, 40, seed)
+		if !strings.Contains(out, "HELLO WORLD") || !strings.Contains(out, "second line") {
+			t.Fatalf("noise damaged text (seed %d):\n%s", seed, out)
+		}
+	}
+}
+
+func TestLogoFits(t *testing.T) {
+	st := NewStyles(config.ThemeGreen, true)
+	if st.logo(46) == "" {
+		t.Fatal("logo should fit in 46 columns")
+	}
+	if st.logo(20) != "" {
+		t.Fatal("logo should be dropped when too narrow")
+	}
 }
