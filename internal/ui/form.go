@@ -19,14 +19,30 @@ const (
 	formCancel
 )
 
-// Fields are the two ratings followed by one text box per journal.Sections.
+// Fields are the two ratings followed by the text boxes.
 const (
 	fieldHappiness = iota
 	fieldEnergy
-	fieldMood // first text section
+	fieldMood // first text box
 )
 
-var fieldCount = fieldMood + len(journal.Sections)
+// textField is one text box: a prompt, or the free-form notes some older
+// entries have before their first section.
+type textField struct {
+	label, placeholder string
+	field              func(*journal.Entry) *string
+}
+
+func textFieldsFor(e *journal.Entry) []textField {
+	var out []textField
+	if e.Notes != "" {
+		out = append(out, textField{"Notes", "", func(e *journal.Entry) *string { return &e.Notes }})
+	}
+	for i, s := range journal.Sections {
+		out = append(out, textField{e.HeadingFor(i), s.Placeholder, s.Field})
+	}
+	return out
+}
 
 // form edits one entry: two ratings and the written sections.
 type form struct {
@@ -35,6 +51,7 @@ type form struct {
 	styles        Styles
 	focus         int
 	ratings       [2]int
+	fields        []textField
 	areas         []textarea.Model
 	width, height int
 	compact       bool // small screen: no spacer lines, focused box grows
@@ -45,20 +62,23 @@ type form struct {
 
 func newForm(e *journal.Entry, isNew bool, st Styles) *form {
 	f := &form{entry: e, isNew: isNew, styles: st, ratings: [2]int{e.Happiness, e.Energy}}
-	for _, sec := range journal.Sections {
+	f.fields = textFieldsFor(e)
+	for _, fld := range f.fields {
 		ta := textarea.New()
 		ta.ShowLineNumbers = false
 		ta.CharLimit = 0
-		ta.Placeholder = sec.Placeholder
+		ta.Placeholder = fld.placeholder
 		ta.Prompt = "│ "
 		styleTextarea(&ta, st)
-		ta.SetValue(*sec.Field(e))
+		ta.SetValue(*fld.field(e))
 		ta.Blur()
 		f.areas = append(f.areas, ta)
 	}
 	f.setFocus(fieldHappiness)
 	return f
 }
+
+func (f *form) fieldCount() int { return fieldMood + len(f.areas) }
 
 func styleTextarea(ta *textarea.Model, st Styles) {
 	focused := textarea.Style{
@@ -111,7 +131,7 @@ func (f *form) layout() {
 }
 
 func (f *form) setFocus(i int) {
-	f.focus = (i + fieldCount) % fieldCount
+	f.focus = (i + f.fieldCount()) % f.fieldCount()
 	for j := range f.areas {
 		if j == f.focus-fieldMood {
 			f.areas[j].Focus()
@@ -129,8 +149,8 @@ func (f *form) dirty() bool {
 	if f.ratings != [2]int{e.Happiness, e.Energy} {
 		return true
 	}
-	for i, sec := range journal.Sections {
-		if f.areas[i].Value() != *sec.Field(e) {
+	for i, fld := range f.fields {
+		if f.areas[i].Value() != *fld.field(e) {
 			return true
 		}
 	}
@@ -141,8 +161,8 @@ func (f *form) dirty() bool {
 func (f *form) apply() *journal.Entry {
 	e := f.entry
 	e.Happiness, e.Energy = f.ratings[0], f.ratings[1]
-	for i, sec := range journal.Sections {
-		*sec.Field(e) = strings.TrimSpace(f.areas[i].Value())
+	for i, fld := range f.fields {
+		*fld.field(e) = strings.TrimSpace(f.areas[i].Value())
 	}
 	return e
 }
@@ -241,7 +261,7 @@ func (f *form) view() string {
 	}
 
 	for i := range f.areas {
-		name := strings.ToUpper(journal.Sections[i].Heading)
+		name := strings.ToUpper(f.fields[i].label)
 		label := st.Label.Render(name)
 		if f.focus == fieldMood+i {
 			label = st.Focused.Render("▶ " + name)

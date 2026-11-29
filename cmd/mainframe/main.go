@@ -169,8 +169,12 @@ func list(store *journal.Store, q journal.Query, filesOnly bool, out io.Writer) 
 			fmt.Fprintln(out, e.Path)
 			continue
 		}
-		mood, _, _ := strings.Cut(e.Mood, "\n")
-		fmt.Fprintf(out, "%s  %-28s  %-3s %-3s %s\n", e.Date.Format("2006-01-02 15:04"), e.Title(),
+		mood := e.Summary()
+		when := e.Date.Format("2006-01-02 15:04")
+		if !e.HasTime() {
+			when = e.Date.Format("2006-01-02") + "      "
+		}
+		fmt.Fprintf(out, "%s  %-28s  %-3s %-3s %s\n", when, e.Title(),
 			rating("H", e.Happiness), rating("E", e.Energy), mood)
 	}
 	return nil

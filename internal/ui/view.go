@@ -127,7 +127,7 @@ func (m *Model) viewChoose() string {
 	b.WriteString(st.Title.Render("AN ENTRY FOR TODAY ALREADY EXISTS") + "\n\n")
 	rows := make([]string, 0, len(m.today)+1)
 	for _, e := range m.today {
-		rows = append(rows, fmt.Sprintf("Edit the %s entry  %s", e.Date.Format("3:04 PM"), firstLine(e.Mood)))
+		rows = append(rows, fmt.Sprintf("Edit the %s entry  %s", clock(e), e.Summary()))
 	}
 	rows = append(rows, "Write a new entry")
 	for i, r := range rows {
@@ -155,7 +155,7 @@ func (m *Model) viewBrowse() string {
 		}
 		b.WriteString("\n\n")
 	}
-	b.WriteString(st.Label.Render("  DATE             TIME       RATING  MOOD") + "\n")
+	b.WriteString(st.Label.Render("  DATE             TIME       RATING  SUMMARY") + "\n")
 	if len(m.entries) == 0 {
 		msg := "No entries on file. Press n to write the first one."
 		if len(m.all) > 0 {
@@ -176,8 +176,8 @@ func (m *Model) viewBrowse() string {
 	for i := m.offset; i < end; i++ {
 		e := m.entries[i]
 		row := fmt.Sprintf("%s  %-9s  %s %s   %s",
-			strings.ToUpper(e.Date.Format("Mon Jan 02 2006")), e.Date.Format("3:04 PM"),
-			rating("H", e.Happiness), rating("E", e.Energy), firstLine(e.Mood))
+			strings.ToUpper(e.Date.Format("Mon Jan 02 2006")), clock(e),
+			rating("H", e.Happiness), rating("E", e.Energy), e.Summary())
 		b.WriteString(m.row(row, i == m.cursor) + "\n")
 	}
 	if end < len(m.entries) {
@@ -235,8 +235,8 @@ func (m *Model) row(text string, selected bool) string {
 // entryRunes is the length of the text the typewriter reveals.
 func (m *Model) entryRunes(e *journal.Entry) int {
 	n := 0
-	for _, s := range journal.Sections {
-		n += len([]rune(*s.Field(e)))
+	for _, b := range e.Blocks() {
+		n += len([]rune(b.Text))
 	}
 	return n
 }
@@ -249,13 +249,16 @@ func (m *Model) renderEntry(e *journal.Entry, budget int) string {
 	wrap := st.Text.Width(max(20, w))
 	var b strings.Builder
 	b.WriteString(st.Title.Render(strings.ToUpper(e.Title())) + "  " +
-		st.Muted.Render(e.Date.Format("3:04 PM")+" · "+filepath.Base(e.Path)) + "\n")
+		st.Muted.Render(strings.TrimPrefix(clock(e)+" · ", "— · ")+filepath.Base(e.Path)) + "\n")
 	if r := e.Ratings(); r != "" {
 		b.WriteString(st.Status.Render(strings.ToUpper(r)) + "\n")
 	}
-	for _, sec := range journal.Sections {
-		b.WriteString("\n" + st.Label.Render(strings.ToUpper(sec.Heading)) + "\n")
-		text := *sec.Field(e)
+	for _, blk := range e.Blocks() {
+		if blk.Text == "" && !blk.Prompt {
+			continue
+		}
+		b.WriteString("\n" + st.Label.Render(strings.ToUpper(blk.Heading)) + "\n")
+		text := blk.Text
 		if budget < 0 {
 			if text == "" {
 				b.WriteString(st.Muted.Render("(empty)") + "\n")
@@ -277,6 +280,14 @@ func (m *Model) renderEntry(e *journal.Entry, budget int) string {
 		}
 	}
 	return b.String()
+}
+
+// clock is the entry's time of day, or a dash for date-only entries.
+func clock(e *journal.Entry) string {
+	if !e.HasTime() {
+		return "—"
+	}
+	return e.Date.Format("3:04 PM")
 }
 
 func rating(prefix string, n int) string {

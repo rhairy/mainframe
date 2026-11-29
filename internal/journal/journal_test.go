@@ -261,3 +261,86 @@ func TestDateFormats(t *testing.T) {
 		t.Error("unreadable date should be written back unchanged")
 	}
 }
+
+// A made-up entry in the layout of entries written before mainframe:
+// date-only date, mood:/energy: ratings with comments, a tags list, a
+// date title, free text before the first section, and short list sections.
+const preMainframeEntry = `---
+date: 2026-10-02
+mood: 4        # 1-5
+energy: 2     # 1-5
+tags: [running, books]
+---
+
+# 2026-10-02
+
+Long paragraph about the day. Read a chapter, went for a run.
+
+Second paragraph with more thoughts.
+
+## Highlights
+1. Coffee
+1. Running
+
+## On my mind
+1. Work
+1. Weekend plans
+
+## Grateful for
+1. Rainy weather
+`
+
+func TestPreMainframeLayout(t *testing.T) {
+	e, err := Parse(preMainframeEntry, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Happiness != 4 || e.Energy != 2 {
+		t.Fatalf("ratings: happiness %d energy %d", e.Happiness, e.Energy)
+	}
+	if !strings.HasPrefix(e.Notes, "Long paragraph") || !strings.Contains(e.Notes, "Second paragraph") {
+		t.Fatalf("main body not read: %q", e.Notes)
+	}
+	if !strings.Contains(e.OnMind, "Weekend plans") || !strings.Contains(e.Grateful, "Rainy weather") {
+		t.Fatalf("aliased sections not read: on mind %q, grateful %q", e.OnMind, e.Grateful)
+	}
+	if e.Summary() != "Long paragraph about the day. Read a chapter, went for a run." {
+		t.Fatalf("summary: %q", e.Summary())
+	}
+	blocks := e.Blocks()
+	if blocks[0].Heading != "Notes" || blocks[1].Heading != "Highlights" || blocks[2].Heading != "On my mind" {
+		t.Fatalf("blocks out of order: %+v", blocks[:3])
+	}
+
+	// Saving unchanged keeps everything that matters.
+	out := e.Markdown()
+	for _, want := range []string{
+		"date: 2026-10-02\n", "mood: 4        # 1-5\n", "energy: 2     # 1-5\n",
+		"tags: [running, books]\n", "# 2026-10-02\n", "Second paragraph",
+		"## Highlights\n\n1. Coffee\n1. Running\n", "## On my mind\n", "## Grateful for\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("lost %q:\n%s", want, out)
+		}
+	}
+	for _, unwanted := range []string{"happiness:", "Happiness: 4/5", "## Mood", "## What happened"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("added %q to an older entry:\n%s", unwanted, out)
+		}
+	}
+
+	// Editing a rating changes only its value; adding a prompt appends it.
+	e.Happiness, e.Energy = 5, 3
+	e.FutureSelf = "Stretch"
+	out = e.Markdown()
+	if !strings.Contains(out, "mood: 5        # 1-5\n") || !strings.Contains(out, "energy: 3     # 1-5\n") {
+		t.Errorf("rating edit not applied in place:\n%s", out)
+	}
+	if !strings.HasSuffix(out, "## "+HeadingFutureSelf+"\n\nStretch\n") {
+		t.Errorf("new prompt not appended:\n%s", out)
+	}
+	again, _ := Parse(out, time.Time{})
+	if again.Markdown() != out {
+		t.Errorf("not stable across saves")
+	}
+}

@@ -24,27 +24,38 @@ type Section struct {
 	Heading     string
 	Placeholder string
 	Field       func(*Entry) *string
+	// Aliases are other headings that mean the same prompt, so entries
+	// written before mainframe line up with its prompts.
+	Aliases []string
 }
 
 // Sections lists every written prompt, in the order they are asked and saved.
 var Sections = []Section{
-	{HeadingMood, "How are you feeling?", func(e *Entry) *string { return &e.Mood }},
-	{HeadingHappened, "What happened today?", func(e *Entry) *string { return &e.Happened }},
-	{HeadingOnMind, "What's on your mind?", func(e *Entry) *string { return &e.OnMind }},
-	{HeadingFutureSelf, "Something today that future you will be glad you did", func(e *Entry) *string { return &e.FutureSelf }},
-	{HeadingGrateful, "Big or small", func(e *Entry) *string { return &e.Grateful }},
+	{HeadingMood, "How are you feeling?", func(e *Entry) *string { return &e.Mood }, nil},
+	{HeadingHappened, "What happened today?", func(e *Entry) *string { return &e.Happened },
+		[]string{"What did I do today?", "What happened today?", "Today"}},
+	{HeadingOnMind, "What's on your mind?", func(e *Entry) *string { return &e.OnMind },
+		[]string{"On my mind", "What's on my mind?", "Thoughts"}},
+	{HeadingFutureSelf, "Something today that future you will be glad you did", func(e *Entry) *string { return &e.FutureSelf },
+		[]string{"Future self"}},
+	{HeadingGrateful, "Big or small", func(e *Entry) *string { return &e.Grateful },
+		[]string{"Grateful for", "Gratitude", "Grateful", "What am I grateful for?"}},
 }
 
-// Text returns all written sections joined together, for searching.
-func (e *Entry) Text() string {
-	parts := []string{e.title, e.preamble}
-	for _, s := range Sections {
-		parts = append(parts, *s.Field(e))
+// sectionFor returns the index in Sections for a heading, or -1.
+func sectionFor(heading string) int {
+	h := strings.TrimSpace(heading)
+	for i, s := range Sections {
+		if strings.EqualFold(h, s.Heading) {
+			return i
+		}
+		for _, a := range s.Aliases {
+			if strings.EqualFold(h, a) {
+				return i
+			}
+		}
 	}
-	for _, x := range e.extra {
-		parts = append(parts, x.heading, x.body)
-	}
-	return strings.Join(parts, "\n")
+	return -1
 }
 
 // Entry is a single journal entry.
@@ -61,20 +72,116 @@ type Entry struct {
 	FutureSelf string
 	Grateful   string
 
+	// Notes is free text between the title and the first "##" section.
+	// Entries written by mainframe don't have it; older ones often do.
+	Notes string
+
 	// Path is the file the entry was loaded from or saved to. Empty for new entries.
 	Path string
 
-	// Content mainframe doesn't manage, kept so saving never loses it.
-	frontExtra []string     // other front-matter lines (tags, etc.)
-	dateRaw    string       // the date: value as written
-	dateParsed time.Time    // what dateRaw parsed to
-	title      string       // original "# " title, if any
-	preamble   string       // text between the title and the first section
-	extra      []rawSection // "## " sections that aren't mainframe prompts
+	// What a loaded file looked like, so saving keeps its layout and any
+	// content mainframe doesn't manage. All empty for new entries.
+	loaded     bool
+	front      []frontLine
+	dateParsed time.Time // date as first read; an unchanged date is written back verbatim
+	title      string    // original "# " line text, if any
+	hadRatings bool      // file had mainframe's "Happiness: 4/5" summary line
+	dateOnly   bool      // the date has no time of day
+	blocks     []block   // "##" sections in file order
 }
 
-type rawSection struct {
-	heading, body string
+// frontLine is one line of front matter. role says which value it holds.
+type frontLine struct {
+	raw  string
+	role string // "", "date", "happiness" or "energy"
+	key  string
+}
+
+// block is a "##" section as it appeared in the file.
+type block struct {
+	heading string
+	section int    // index into Sections, or -1 for one mainframe doesn't manage
+	body    string // only used when section is -1
+}
+
+// Block is a titled piece of an entry, for display.
+type Block struct {
+	Heading string
+	Text    string
+	Prompt  bool // one of mainframe's prompts
+}
+
+// Blocks lists the entry's content in file order: notes first, then each
+// section. Prompts that aren't in the file yet come last.
+func (e *Entry) Blocks() []Block {
+	var out []Block
+	if e.Notes != "" {
+		out = append(out, Block{Heading: "Notes", Text: e.Notes})
+	}
+	seen := make([]bool, len(Sections))
+	for _, b := range e.blocks {
+		if b.section >= 0 {
+			seen[b.section] = true
+			out = append(out, Block{Heading: b.heading, Text: *Sections[b.section].Field(e), Prompt: true})
+		} else {
+			out = append(out, Block{Heading: b.heading, Text: b.body})
+		}
+	}
+	for i, s := range Sections {
+		// Older entries only show prompts they actually answer.
+		if !seen[i] && (!e.loaded || *s.Field(e) != "") {
+			out = append(out, Block{Heading: s.Heading, Text: *s.Field(e), Prompt: true})
+		}
+	}
+	return out
+}
+
+// HeadingFor is the heading this entry uses for Sections[i]: the file's own
+// wording if it has that section, otherwise mainframe's.
+func (e *Entry) HeadingFor(i int) string {
+	for _, b := range e.blocks {
+		if b.section == i {
+			return b.heading
+		}
+	}
+	return Sections[i].Heading
+}
+
+// HasTime reports whether the entry records a time of day, not just a date.
+func (e *Entry) HasTime() bool {
+	return !e.dateOnly
+}
+
+// Summary is a one-line preview: the mood if there is one, otherwise the
+// first line of text in the entry.
+func (e *Entry) Summary() string {
+	if m := firstLine(e.Mood); m != "" {
+		return m
+	}
+	for _, b := range e.Blocks() {
+		if l := firstLine(b.Text); l != "" {
+			return l
+		}
+	}
+	return ""
+}
+
+func firstLine(s string) string {
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			return l
+		}
+	}
+	return ""
+}
+
+// Text returns all of the entry's text, for searching.
+func (e *Entry) Text() string {
+	parts := []string{e.title}
+	for _, b := range e.Blocks() {
+		parts = append(parts, b.Heading, b.Text)
+	}
+	return strings.Join(parts, "\n")
 }
 
 // NewEntry returns an entry dated now.
@@ -111,54 +218,108 @@ func ParseRating(s string) (int, error) {
 	return n, nil
 }
 
-// Markdown renders the entry as a markdown document with YAML front matter.
-// Anything mainframe read but doesn't manage (other front-matter keys, the
-// original title, notes before the first section, other sections) is
-// written back so nothing is lost.
+// Markdown renders the entry. A new entry gets mainframe's layout. An
+// entry loaded from a file keeps that file's layout: its front matter
+// (other keys, comments, key names like mood:), title, notes, section
+// headings and order, and sections mainframe doesn't manage. Only the
+// values mainframe edits change, and prompts that were missing are
+// added at the end once they have text.
 func (e *Entry) Markdown() string {
 	var b strings.Builder
-	b.WriteString("---\n")
-	date := e.Date.Format(time.RFC3339)
-	if e.dateRaw != "" && e.Date.Equal(e.dateParsed) {
-		date = e.dateRaw
+	e.writeFront(&b)
+
+	switch {
+	case e.title != "":
+		fmt.Fprintf(&b, "\n# %s\n", e.title)
+	case !e.loaded:
+		fmt.Fprintf(&b, "\n# %s\n", e.Title())
 	}
-	fmt.Fprintf(&b, "date: %s\n", date)
-	if e.Happiness > 0 {
-		fmt.Fprintf(&b, "happiness: %d\n", e.Happiness)
-	}
-	if e.Energy > 0 {
-		fmt.Fprintf(&b, "energy: %d\n", e.Energy)
-	}
-	for _, l := range e.frontExtra {
-		b.WriteString(l + "\n")
-	}
-	b.WriteString("---\n\n")
-	title := e.title
-	if title == "" {
-		title = e.Title()
-	}
-	fmt.Fprintf(&b, "# %s\n", title)
-	if r := e.Ratings(); r != "" {
+	if r := e.Ratings(); r != "" && (!e.loaded || e.hadRatings) {
 		fmt.Fprintf(&b, "\n%s\n", r)
 	}
-	if e.preamble != "" {
-		fmt.Fprintf(&b, "\n%s\n", e.preamble)
+	if e.Notes != "" {
+		fmt.Fprintf(&b, "\n%s\n", strings.TrimSpace(e.Notes))
 	}
-	for _, s := range Sections {
-		writeSection(&b, s.Heading, *s.Field(e))
+
+	seen := make([]bool, len(Sections))
+	for _, blk := range e.blocks {
+		if blk.section >= 0 {
+			seen[blk.section] = true
+			writeSection(&b, blk.heading, *Sections[blk.section].Field(e))
+		} else {
+			writeSection(&b, blk.heading, blk.body)
+		}
 	}
-	for _, x := range e.extra {
-		writeSection(&b, x.heading, x.body)
+	for i, s := range Sections {
+		if seen[i] {
+			continue
+		}
+		if text := *s.Field(e); !e.loaded || strings.TrimSpace(text) != "" {
+			writeSection(&b, s.Heading, text)
+		}
 	}
 	return b.String()
 }
 
+func (e *Entry) writeFront(b *strings.Builder) {
+	b.WriteString("---\n")
+	values := map[string]string{
+		"date":      e.Date.Format(time.RFC3339),
+		"happiness": rating(e.Happiness),
+		"energy":    rating(e.Energy),
+	}
+	written := map[string]bool{}
+	for _, l := range e.front {
+		switch {
+		case l.role == "date" && e.Date.Equal(e.dateParsed):
+			b.WriteString(l.raw + "\n") // unchanged: keep exactly as written
+		case l.role != "":
+			if v := values[l.role]; v != "" {
+				b.WriteString(replaceValue(l.raw, l.key, v) + "\n")
+			}
+		default:
+			b.WriteString(l.raw + "\n")
+		}
+		if l.role != "" {
+			written[l.role] = true
+		}
+	}
+	for _, role := range []string{"date", "happiness", "energy"} {
+		if !written[role] && values[role] != "" {
+			fmt.Fprintf(b, "%s: %s\n", role, values[role])
+		}
+	}
+	b.WriteString("---\n")
+}
+
+func rating(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
+// replaceValue swaps the value in a "key: value  # comment" line, keeping
+// the key, spacing and comment.
+func replaceValue(raw, key, value string) string {
+	_, rest, _ := strings.Cut(raw, ":")
+	comment := ""
+	if i := strings.Index(rest, "#"); i >= 0 {
+		val := rest[:i]
+		pad := val[len(strings.TrimRight(val, " \t")):]
+		if pad == "" {
+			pad = " "
+		}
+		comment = pad + rest[i:]
+	}
+	return key + ": " + value + comment
+}
+
 func writeSection(b *strings.Builder, heading, body string) {
-	fmt.Fprintf(b, "\n## %s\n\n", heading)
-	body = strings.TrimSpace(body)
-	if body != "" {
-		b.WriteString(body)
-		b.WriteString("\n")
+	fmt.Fprintf(b, "\n## %s\n", heading)
+	body = strings.Trim(body, "\n")
+	if strings.TrimSpace(body) != "" {
+		b.WriteString("\n" + body + "\n")
 	}
 }
 
@@ -175,39 +336,61 @@ var dateLayouts = []string{
 // ParseDate reads a front-matter date in any of the accepted formats.
 // Values without a time zone are taken as local time.
 func ParseDate(v string) (time.Time, bool) {
-	v = strings.Trim(strings.TrimSpace(v), `"'`)
+	t, _, ok := parseDate(v)
+	return t, ok
+}
+
+func parseDate(v string) (t time.Time, dateOnly, ok bool) {
+	v = strings.Trim(stripComment(v), `"'`)
 	for _, layout := range dateLayouts {
 		if t, err := time.ParseInLocation(layout, v, time.Local); err == nil {
-			return t, true
+			return t, layout == "2006-01-02", true
 		}
 	}
-	return time.Time{}, false
+	return time.Time{}, false, false
+}
+
+// stripComment removes a YAML " # comment" and surrounding space.
+func stripComment(v string) string {
+	if i := strings.Index(v, " #"); i >= 0 {
+		v = v[:i]
+	} else if strings.HasPrefix(strings.TrimSpace(v), "#") {
+		v = ""
+	}
+	return strings.TrimSpace(v)
 }
 
 // ratingsLine matches the summary line mainframe writes under the title.
 var ratingsLine = regexp.MustCompile(`^(Happiness: \d/\d)?( · )?(Energy: \d/\d)?$`)
 
 // Parse reads an entry from markdown. It is lenient: a date it can't read
-// falls back to fallback, and content it doesn't recognise is kept for
-// writing back.
+// falls back to fallback, and content it doesn't manage is kept so it can
+// be written back.
 func Parse(md string, fallback time.Time) (*Entry, error) {
-	e := &Entry{Date: fallback}
+	e := &Entry{Date: fallback, loaded: true}
 	sc := bufio.NewScanner(strings.NewReader(md))
 	sc.Buffer(make([]byte, 1024*1024), 16*1024*1024)
 
 	lineNo := 0
 	inFront := false
 	seenTitle := false
-	var target *string // where body lines currently go
-	var buf []string
-	var pre []string
 	inSections := false
+	var notes, body []string
 	flush := func() {
-		if target != nil {
-			*target = strings.TrimSpace(strings.Join(buf, "\n"))
+		if len(e.blocks) == 0 {
+			return
 		}
-		buf = nil
+		b := &e.blocks[len(e.blocks)-1]
+		text := strings.Trim(strings.Join(body, "\n"), "\n")
+		if b.section >= 0 {
+			*Sections[b.section].Field(e) = strings.TrimSpace(text)
+		} else {
+			b.body = text
+		}
+		body = nil
 	}
+	ratingSet := map[string]bool{}
+	hasDate := false
 
 	for sc.Scan() {
 		line := sc.Text()
@@ -221,75 +404,74 @@ func Parse(md string, fallback time.Time) (*Entry, error) {
 				inFront = false
 				continue
 			}
+			fl := frontLine{raw: line}
 			k, v, ok := strings.Cut(line, ":")
 			key := strings.TrimSpace(k)
 			if ok && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
-				switch key {
+				switch strings.ToLower(key) {
 				case "date":
-					e.dateRaw = strings.TrimSpace(v)
-					if t, ok := ParseDate(v); ok {
-						e.Date = t
+					if t, dateOnly, ok := parseDate(v); ok {
+						e.Date, e.dateOnly = t, dateOnly
+						hasDate = true
 					}
-					// Remember what we used, so an unchanged date is
-					// written back exactly as it was.
-					e.dateParsed = e.Date
-					continue
-				case "happiness":
-					if n, err := ParseRating(v); err == nil {
+					fl.role, fl.key = "date", key
+				case "happiness", "happy", "mood":
+					// "mood: 4" in older entries is the same 1-5 scale.
+					if n, err := ParseRating(stripComment(v)); err == nil && !ratingSet["happiness"] {
 						e.Happiness = n
-						continue
+						ratingSet["happiness"] = true
+						fl.role, fl.key = "happiness", key
 					}
 				case "energy":
-					if n, err := ParseRating(v); err == nil {
+					if n, err := ParseRating(stripComment(v)); err == nil && !ratingSet["energy"] {
 						e.Energy = n
-						continue
+						ratingSet["energy"] = true
+						fl.role, fl.key = "energy", key
 					}
 				}
 			}
-			e.frontExtra = append(e.frontExtra, line)
+			e.front = append(e.front, fl)
 			continue
 		}
 		if h, ok := strings.CutPrefix(line, "## "); ok {
 			flush()
 			inSections = true
 			h = strings.TrimSpace(h)
-			target = nil
-			for _, s := range Sections {
-				if strings.EqualFold(h, s.Heading) {
-					target = s.Field(e)
+			idx := sectionFor(h)
+			// A prompt that appears twice is only managed once.
+			for _, b := range e.blocks {
+				if idx >= 0 && b.section == idx {
+					idx = -1
 				}
 			}
-			if target == nil {
-				e.extra = append(e.extra, rawSection{heading: h})
-				target = &e.extra[len(e.extra)-1].body
-			}
+			e.blocks = append(e.blocks, block{heading: h, section: idx})
 			continue
 		}
 		if !inSections {
 			if t, ok := strings.CutPrefix(line, "# "); ok && !seenTitle {
 				seenTitle = true
-				t = strings.TrimSpace(t)
-				if t != e.Title() {
-					e.title = t // keep a custom title
-				}
+				e.title = strings.TrimSpace(t)
 				continue
 			}
 			if l := strings.TrimSpace(line); l != "" && ratingsLine.MatchString(l) {
+				e.hadRatings = true
 				continue // regenerated from the ratings
 			}
-			pre = append(pre, line)
+			notes = append(notes, line)
 			continue
 		}
-		buf = append(buf, line)
+		body = append(body, line)
 	}
 	flush()
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
-	e.preamble = strings.TrimSpace(strings.Join(pre, "\n"))
-	// A custom title equal to the generated one for the final date isn't custom.
-	if e.title == e.Title() {
-		e.title = ""
+	e.Notes = strings.TrimSpace(strings.Join(notes, "\n"))
+	e.dateParsed = e.Date
+	if !hasDate {
+		// Fallback dates from a file name like 2026-11-28.md are midnight.
+		h, m, sec := e.Date.Clock()
+		e.dateOnly = h == 0 && m == 0 && sec == 0
 	}
 	return e, nil
 }
