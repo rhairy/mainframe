@@ -317,7 +317,7 @@ func TestPreMainframeLayout(t *testing.T) {
 	for _, want := range []string{
 		"date: 2026-10-02\n", "mood: 4        # 1-5\n", "energy: 2     # 1-5\n",
 		"tags: [running, books]\n", "# 2026-10-02\n", "Second paragraph",
-		"## Highlights\n\n1. Coffee\n1. Running\n", "## On my mind\n", "## Grateful for\n",
+		"## Highlights\n1. Coffee\n1. Running\n", "## On my mind\n1. Work", "## Grateful for\n1. Rainy",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("lost %q:\n%s", want, out)
@@ -384,5 +384,35 @@ func TestSummaryAndTags(t *testing.T) {
 	}
 	if got := ParseTags(" a,b , c "); !equalStrings(got, []string{"a", "b", "c"}) {
 		t.Fatalf("typed tags: %q", got)
+	}
+}
+
+func TestLoadedEntrySavesUnchanged(t *testing.T) {
+	e, _ := Parse(preMainframeEntry, time.Time{})
+	if got := e.Markdown(); got != preMainframeEntry {
+		t.Fatalf("saving an unchanged older entry should not change it:\n%s", got)
+	}
+}
+
+func TestFillSummaries(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := NewStore(dir)
+	p := filepath.Join(dir, "2026-10-02.md")
+	os.WriteFile(p, []byte(preMainframeEntry), 0o644)
+	withSummary := &Entry{Date: time.Date(2026, 10, 3, 9, 0, 0, 0, time.Local), SummaryText: "Kept"}
+	if err := s.Save(withSummary); err != nil {
+		t.Fatal(err)
+	}
+	n, errs := s.FillSummaries()
+	if n != 1 || len(errs) > 0 {
+		t.Fatalf("filled %d, errs %v", n, errs)
+	}
+	data, _ := os.ReadFile(p)
+	want := strings.Replace(preMainframeEntry, "tags: [running, books]\n", "tags: [running, books]\nsummary: \"n/a\"\n", 1)
+	if string(data) != want {
+		t.Fatalf("only the summary line should be added:\n%s", data)
+	}
+	if again, _ := s.FillSummaries(); again != 0 {
+		t.Fatal("second run should change nothing")
 	}
 }

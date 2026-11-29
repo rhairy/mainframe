@@ -14,7 +14,8 @@ mainframe new            write a new entry
 mainframe list           print entries, newest first
 mainframe search QUERY   print entries matching QUERY (--files for paths only)
 mainframe folder [path]  show or change the journal folder
-mainframe tidy           move entries into year/month folders
+mainframe tidy           move entries into year/month folders and add
+                         summary: "n/a" to entries without one
 ```
 
 ### Keys

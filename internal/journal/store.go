@@ -248,3 +248,31 @@ func (s *Store) EntriesOn(t time.Time) []*Entry {
 	}
 	return out
 }
+
+// MissingSummaries returns the entries that have no summary yet.
+func (s *Store) MissingSummaries() ([]*Entry, []error) {
+	entries, errs := s.List()
+	var out []*Entry
+	for _, e := range entries {
+		if strings.TrimSpace(e.SummaryText) == "" {
+			out = append(out, e)
+		}
+	}
+	return out, errs
+}
+
+// FillSummaries gives every entry without a summary the NoSummary
+// placeholder and saves it. It returns how many entries were updated.
+func (s *Store) FillSummaries() (int, []error) {
+	missing, errs := s.MissingSummaries()
+	n := 0
+	for _, e := range missing {
+		e.SummaryText = NoSummary
+		if err := s.Save(e); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(e.Path), err))
+			continue
+		}
+		n++
+	}
+	return n, errs
+}

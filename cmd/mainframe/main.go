@@ -25,7 +25,8 @@ Usage:
   mainframe list           list entries, newest first
   mainframe search QUERY   list entries matching QUERY (--files prints paths only)
   mainframe folder [path]  show or change the journal folder
-  mainframe tidy           move entries into year/month folders (--dry-run, -y)
+  mainframe tidy           move entries into year/month folders and add
+                           summary: "n/a" where missing (--dry-run, -y)
   mainframe help           show this help
 
 Search queries combine terms with AND:
@@ -188,7 +189,8 @@ func rating(prefix string, n int) string {
 	return fmt.Sprintf("%s%d", prefix, n)
 }
 
-// tidy moves entries into year/month folders after showing the plan.
+// tidy moves entries into year/month folders and gives entries without a
+// summary the "n/a" placeholder, after showing the plan.
 func tidy(store *journal.Store, args []string, in io.Reader, out io.Writer) error {
 	dryRun, yes := false, false
 	for _, a := range args {
@@ -205,8 +207,9 @@ func tidy(store *journal.Store, args []string, in io.Reader, out io.Writer) erro
 	for _, err := range errs {
 		fmt.Fprintln(os.Stderr, "skipped:", err)
 	}
-	if len(plan) == 0 {
-		fmt.Fprintln(out, "Everything is already in year/month folders.")
+	missing, _ := store.MissingSummaries()
+	if len(plan) == 0 && len(missing) == 0 {
+		fmt.Fprintln(out, "Nothing to tidy: every entry is in its year/month folder and has a summary.")
 		return nil
 	}
 	rel := func(p string) string {
@@ -215,28 +218,57 @@ func tidy(store *journal.Store, args []string, in io.Reader, out io.Writer) erro
 		}
 		return p
 	}
-	for _, m := range plan {
-		fmt.Fprintf(out, "  %s  ->  %s\n", rel(m.From), rel(m.To))
+	var steps []string
+	if len(plan) > 0 {
+		fmt.Fprintln(out, "Move into year/month folders:")
+		for _, m := range plan {
+			fmt.Fprintf(out, "  %s  ->  %s\n", rel(m.From), rel(m.To))
+		}
+		steps = append(steps, "move "+entries(len(plan)))
 	}
+	if len(missing) > 0 {
+		fmt.Fprintf(out, "Add summary: %q to %s without a summary.\n", journal.NoSummary, entries(len(missing)))
+		steps = append(steps, "add a placeholder summary to "+entries(len(missing)))
+	}
+	todo := strings.Join(steps, " and ")
 	if dryRun {
-		fmt.Fprintf(out, "%d entries would move. Run `mainframe tidy` to move them.\n", len(plan))
+		fmt.Fprintf(out, "Would %s. Run `mainframe tidy` to do it.\n", todo)
 		return nil
 	}
 	if !yes {
-		fmt.Fprintf(out, "Move %d entries? [y/N] ", len(plan))
+		fmt.Fprintf(out, "%s%s? [y/N] ", strings.ToUpper(todo[:1]), todo[1:])
 		answer, _ := bufio.NewReader(in).ReadString('\n')
 		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
-			fmt.Fprintln(out, "Nothing moved.")
+			fmt.Fprintln(out, "Nothing changed.")
 			return nil
 		}
 	}
-	moved, errs := store.Tidy(true)
-	for _, err := range errs {
-		fmt.Fprintln(os.Stderr, "error:", err)
+	failed := 0
+	if len(plan) > 0 {
+		moved, errs := store.Tidy(true)
+		for _, err := range errs {
+			fmt.Fprintln(os.Stderr, "error:", err)
+		}
+		failed += len(errs)
+		fmt.Fprintf(out, "Moved %s.\n", entries(len(moved)))
 	}
-	fmt.Fprintf(out, "Moved %d entries.\n", len(moved))
-	if len(errs) > 0 {
-		return fmt.Errorf("%d entries could not be moved", len(errs))
+	if len(missing) > 0 {
+		n, errs := store.FillSummaries()
+		for _, err := range errs {
+			fmt.Fprintln(os.Stderr, "error:", err)
+		}
+		failed += len(errs)
+		fmt.Fprintf(out, "Added a placeholder summary to %s.\n", entries(n))
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d entries could not be tidied", failed)
 	}
 	return nil
+}
+
+func entries(n int) string {
+	if n == 1 {
+		return "1 entry"
+	}
+	return fmt.Sprintf("%d entries", n)
 }

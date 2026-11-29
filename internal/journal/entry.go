@@ -109,6 +109,7 @@ type block struct {
 	heading string
 	section int    // index into Sections, or -1 for one mainframe doesn't manage
 	body    string // only used when section is -1
+	tight   bool   // no blank line between the heading and its text
 }
 
 // Block is a titled piece of an entry, for display.
@@ -240,9 +241,9 @@ func (e *Entry) Markdown() string {
 	for _, blk := range e.blocks {
 		if blk.section >= 0 {
 			seen[blk.section] = true
-			writeSection(&b, blk.heading, *Sections[blk.section].Field(e))
+			writeSectionSpaced(&b, blk.heading, *Sections[blk.section].Field(e), blk.tight)
 		} else {
-			writeSection(&b, blk.heading, blk.body)
+			writeSectionSpaced(&b, blk.heading, blk.body, blk.tight)
 		}
 	}
 	for i, s := range Sections {
@@ -411,10 +412,19 @@ func replaceValue(raw, key, value string) string {
 }
 
 func writeSection(b *strings.Builder, heading, body string) {
+	writeSectionSpaced(b, heading, body, false)
+}
+
+// writeSectionSpaced writes a section; tight leaves out the blank line
+// after the heading, matching files written that way.
+func writeSectionSpaced(b *strings.Builder, heading, body string, tight bool) {
 	fmt.Fprintf(b, "\n## %s\n", heading)
 	body = strings.Trim(body, "\n")
 	if strings.TrimSpace(body) != "" {
-		b.WriteString("\n" + body + "\n")
+		if !tight {
+			b.WriteString("\n")
+		}
+		b.WriteString(body + "\n")
 	}
 }
 
@@ -487,6 +497,7 @@ func Parse(md string, fallback time.Time) (*Entry, error) {
 	ratingSet := map[string]bool{}
 	hasDate := false
 	inTagList := false
+	afterHeading := false
 
 	for sc.Scan() {
 		line := sc.Text()
@@ -559,6 +570,7 @@ func Parse(md string, fallback time.Time) (*Entry, error) {
 				}
 			}
 			e.blocks = append(e.blocks, block{heading: h, section: idx})
+			afterHeading = true
 			continue
 		}
 		if !inSections {
@@ -573,6 +585,12 @@ func Parse(md string, fallback time.Time) (*Entry, error) {
 			}
 			notes = append(notes, line)
 			continue
+		}
+		if afterHeading {
+			afterHeading = false
+			if strings.TrimSpace(line) != "" {
+				e.blocks[len(e.blocks)-1].tight = true
+			}
 		}
 		body = append(body, line)
 	}
