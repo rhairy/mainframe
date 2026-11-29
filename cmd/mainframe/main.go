@@ -2,9 +2,11 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -23,6 +25,7 @@ Usage:
   mainframe list           list entries, newest first
   mainframe search QUERY   list entries matching QUERY (--files prints paths only)
   mainframe folder [path]  show or change the journal folder
+  mainframe tidy           move entries into year/month folders (--dry-run, -y)
   mainframe help           show this help
 
 Search queries combine terms with AND:
@@ -75,6 +78,20 @@ func run(args []string, out io.Writer) error {
 		}
 		_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
 		return err
+	case "tidy":
+		cfg, ok, err := config.Load()
+		if err != nil {
+			return err
+		}
+		if !ok {
+			fmt.Fprintln(out, "No journal folder set yet. Run `mainframe` to set one up.")
+			return nil
+		}
+		store, err := journal.NewStore(cfg.JournalDir)
+		if err != nil {
+			return err
+		}
+		return tidy(store, args[1:], os.Stdin, out)
 	case "list", "search":
 		cfg, ok, err := config.Load()
 		if err != nil {
@@ -164,4 +181,57 @@ func rating(prefix string, n int) string {
 		return prefix + "-"
 	}
 	return fmt.Sprintf("%s%d", prefix, n)
+}
+
+// tidy moves entries into year/month folders after showing the plan.
+func tidy(store *journal.Store, args []string, in io.Reader, out io.Writer) error {
+	dryRun, yes := false, false
+	for _, a := range args {
+		switch a {
+		case "--dry-run", "-n":
+			dryRun = true
+		case "-y", "--yes":
+			yes = true
+		default:
+			return fmt.Errorf("unknown option %q", a)
+		}
+	}
+	plan, errs := store.Tidy(false)
+	for _, err := range errs {
+		fmt.Fprintln(os.Stderr, "skipped:", err)
+	}
+	if len(plan) == 0 {
+		fmt.Fprintln(out, "Everything is already in year/month folders.")
+		return nil
+	}
+	rel := func(p string) string {
+		if r, err := filepath.Rel(store.Dir, p); err == nil {
+			return r
+		}
+		return p
+	}
+	for _, m := range plan {
+		fmt.Fprintf(out, "  %s  ->  %s\n", rel(m.From), rel(m.To))
+	}
+	if dryRun {
+		fmt.Fprintf(out, "%d entries would move. Run `mainframe tidy` to move them.\n", len(plan))
+		return nil
+	}
+	if !yes {
+		fmt.Fprintf(out, "Move %d entries? [y/N] ", len(plan))
+		answer, _ := bufio.NewReader(in).ReadString('\n')
+		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+			fmt.Fprintln(out, "Nothing moved.")
+			return nil
+		}
+	}
+	moved, errs := store.Tidy(true)
+	for _, err := range errs {
+		fmt.Fprintln(os.Stderr, "error:", err)
+	}
+	fmt.Fprintf(out, "Moved %d entries.\n", len(moved))
+	if len(errs) > 0 {
+		return fmt.Errorf("%d entries could not be moved", len(errs))
+	}
+	return nil
 }

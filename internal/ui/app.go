@@ -137,6 +137,10 @@ func (m *Model) openStore() error {
 
 func (m *Model) afterStartup() {
 	m.screen = scrBrowse
+	if plan, _ := m.store.Tidy(false); len(plan) > 0 && m.status == "" {
+		m.status = fmt.Sprintf("%s outside year/month folders · run `mainframe tidy` to move them",
+			plural(len(plan), "entry", "entries"))
+	}
 	if m.start {
 		m.start = false
 		m.beginNew()

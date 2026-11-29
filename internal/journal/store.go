@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -24,9 +25,19 @@ func NewStore(dir string) (*Store, error) {
 	return &Store{Dir: dir}, nil
 }
 
-// Save writes the entry. A new entry gets a file named after its date
-// (2006-01-02.md); if that name is taken, the time is added (2006-01-02-1504.md).
-// An entry that already has a Path is overwritten in place.
+// entryName matches journal entry file names: they start with a date.
+var entryName = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}.*\.md$`)
+
+// FolderFor is the year/month folder an entry dated t belongs in.
+func (s *Store) FolderFor(t time.Time) string {
+	t = t.Local()
+	return filepath.Join(s.Dir, t.Format("2006"), t.Format("01"))
+}
+
+// Save writes the entry. A new entry goes in its year/month folder
+// (2026/11/2026-11-28.md); if that name is taken, the time is added
+// (2026-11-28-2145.md). An entry that already has a Path is overwritten
+// in place.
 func (s *Store) Save(e *Entry) error {
 	if e.Path == "" {
 		p, err := s.newPath(e.Date)
@@ -47,24 +58,85 @@ func (s *Store) Save(e *Entry) error {
 }
 
 func (s *Store) newPath(t time.Time) (string, error) {
-	candidates := []string{
-		t.Format("2006-01-02"),
-		t.Format("2006-01-02-1504"),
-		t.Format("2006-01-02-150405"),
+	dir := s.FolderFor(t)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("create folder: %w", err)
 	}
-	for _, name := range candidates {
-		p := filepath.Join(s.Dir, name+".md")
-		if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
-			return p, nil
-		}
+	t = t.Local()
+	return freeName(dir, t, func(name string) bool {
+		// Also avoid names used by older entries still in the top folder,
+		// so tidying them later never collides.
+		return exists(filepath.Join(dir, name)) || exists(filepath.Join(s.Dir, name))
+	})
+}
+
+// freeName picks the first unused file name for an entry dated t.
+func freeName(dir string, t time.Time, taken func(string) bool) (string, error) {
+	candidates := []string{
+		t.Format("2006-01-02") + ".md",
+		t.Format("2006-01-02-1504") + ".md",
+		t.Format("2006-01-02-150405") + ".md",
 	}
 	for i := 2; i < 1000; i++ {
-		p := filepath.Join(s.Dir, fmt.Sprintf("%s-%d.md", candidates[2], i))
-		if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
-			return p, nil
+		candidates = append(candidates, fmt.Sprintf("%s-%d.md", t.Format("2006-01-02-150405"), i))
+	}
+	for _, name := range candidates {
+		if !taken(name) {
+			return filepath.Join(dir, name), nil
 		}
 	}
 	return "", fmt.Errorf("no free file name for %s", candidates[0])
+}
+
+func exists(p string) bool {
+	_, err := os.Stat(p)
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
+// Move records one file moved by Tidy.
+type Move struct {
+	From, To string
+}
+
+// Tidy works out where each entry outside its year/month folder belongs.
+// With apply set it also moves them. File names are kept unless the
+// destination already has that name, in which case the time is added.
+func (s *Store) Tidy(apply bool) ([]Move, []error) {
+	entries, errs := s.List()
+	var moves []Move
+	planned := map[string]bool{}
+	for i := len(entries) - 1; i >= 0; i-- { // oldest first keeps the plain name
+		e := entries[i]
+		dir := s.FolderFor(e.Date)
+		if filepath.Dir(e.Path) == dir {
+			continue
+		}
+		to := filepath.Join(dir, filepath.Base(e.Path))
+		if exists(to) || planned[to] {
+			var err error
+			to, err = freeName(dir, e.Date.Local(), func(name string) bool {
+				p := filepath.Join(dir, name)
+				return exists(p) || planned[p]
+			})
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		planned[to] = true
+		if apply {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if err := os.Rename(e.Path, to); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		moves = append(moves, Move{From: e.Path, To: to})
+	}
+	return moves, errs
 }
 
 // Load reads the entry at path.
@@ -85,25 +157,41 @@ func (s *Store) Load(path string) (*Entry, error) {
 	return e, nil
 }
 
-// List returns all entries in the folder, newest first. Files that fail to
-// parse are skipped and reported in the returned error list.
+// List returns all entries in the folder and its subfolders, newest first.
+// Only files named like entries (starting with a date) are read, and hidden
+// folders such as .git or .obsidian are skipped. Files that fail to parse are
+// skipped and reported in the returned error list.
 func (s *Store) List() ([]*Entry, []error) {
-	files, err := os.ReadDir(s.Dir)
-	if err != nil {
-		return nil, []error{err}
-	}
 	var entries []*Entry
 	var errs []error
-	for _, f := range files {
-		if f.IsDir() || !strings.HasSuffix(f.Name(), ".md") {
-			continue
-		}
-		e, err := s.Load(filepath.Join(s.Dir, f.Name()))
+	err := filepath.WalkDir(s.Dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			errs = append(errs, err)
-			continue
+			if d != nil && d.IsDir() && path != s.Dir {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if path != s.Dir && strings.HasPrefix(name, ".") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !entryName.MatchString(name) {
+			return nil
+		}
+		e, err := s.Load(path)
+		if err != nil {
+			errs = append(errs, err)
+			return nil
 		}
 		entries = append(entries, e)
+		return nil
+	})
+	if err != nil {
+		errs = append(errs, err)
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
 		return entries[i].Date.After(entries[j].Date)

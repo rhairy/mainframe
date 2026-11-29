@@ -62,7 +62,7 @@ func TestWriteNewEntry(t *testing.T) {
 	if m.screen != scrBrowse {
 		t.Fatalf("expected browse after save, got %d (%s)", m.screen, m.form.err)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "2026-11-28.md"))
+	data, err := os.ReadFile(filepath.Join(dir, "2026", "11", "2026-11-28.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestTodayChoiceEditAndNew(t *testing.T) {
 		t.Fatal("expected a new entry form")
 	}
 	keys(m, "tab", "tab", "Evening", "ctrl+s")
-	files, _ := filepath.Glob(filepath.Join(dir, "*.md"))
+	files, _ := filepath.Glob(filepath.Join(dir, "*", "*", "*.md"))
 	if len(files) != 2 {
 		t.Fatalf("expected 2 files, got %v", files)
 	}
@@ -123,7 +123,7 @@ func TestCancelAsksBeforeDiscarding(t *testing.T) {
 	if m.screen != scrBrowse {
 		t.Fatal("y should discard")
 	}
-	if files, _ := filepath.Glob(filepath.Join(dir, "*.md")); len(files) != 0 {
+	if files, _ := filepath.Glob(filepath.Join(dir, "*", "*", "*.md")); len(files) != 0 {
 		t.Fatalf("nothing should be saved: %v", files)
 	}
 }

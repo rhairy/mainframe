@@ -43,7 +43,7 @@ func TestSaveNamesAndList(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"2026-11-27.md", "2026-11-28.md", "2026-11-28-2145.md"} {
+	for _, name := range []string{"2026/11/2026-11-27.md", "2026/11/2026-11-28.md", "2026/11/2026-11-28-2145.md"} {
 		if _, err := os.Stat(filepath.Join(s.Dir, name)); err != nil {
 			t.Errorf("expected %s: %v", name, err)
 		}
@@ -81,5 +81,71 @@ func TestParseRating(t *testing.T) {
 		if _, err := ParseRating(bad); err == nil {
 			t.Errorf("%q: expected error", bad)
 		}
+	}
+}
+
+func TestListSkipsNonEntriesAndHiddenFolders(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := NewStore(dir)
+	write := func(rel, body string) {
+		p := filepath.Join(dir, rel)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry := (&Entry{Date: time.Date(2026, 1, 2, 9, 0, 0, 0, time.Local), Mood: "ok"}).Markdown()
+	write("2026-01-02.md", entry)           // flat, old layout
+	write("2025/12/2025-12-31.md", entry)   // foldered
+	write("README.md", "# not an entry")    // ignored: not date-named
+	write(".obsidian/2026-01-01.md", entry) // ignored: hidden folder
+	entries, errs := s.List()
+	if len(errs) > 0 || len(entries) != 2 {
+		t.Fatalf("want 2 entries, got %d (errs %v)", len(entries), errs)
+	}
+}
+
+func TestTidy(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := NewStore(dir)
+	mk := func(name string, d time.Time) {
+		e := &Entry{Date: d, Mood: name}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(e.Markdown()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d1 := time.Date(2026, 11, 27, 9, 0, 0, 0, time.Local)
+	d2 := time.Date(2026, 10, 3, 9, 0, 0, 0, time.Local)
+	mk("2026-11-27.md", d1)
+	mk("2026-10-03.md", d2)
+	// An entry already in place with the same name as a flat one.
+	os.MkdirAll(filepath.Join(dir, "2026", "11"), 0o755)
+	inPlace := &Entry{Date: d1.Add(time.Hour), Mood: "in place", Path: filepath.Join(dir, "2026", "11", "2026-11-27.md")}
+	if err := s.Save(inPlace); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, errs := s.Tidy(false)
+	if len(errs) > 0 || len(plan) != 2 {
+		t.Fatalf("dry run: %v %v", plan, errs)
+	}
+	if !exists(filepath.Join(dir, "2026-11-27.md")) {
+		t.Fatal("dry run must not move files")
+	}
+	moves, errs := s.Tidy(true)
+	if len(errs) > 0 || len(moves) != 2 {
+		t.Fatalf("tidy: %v %v", moves, errs)
+	}
+	for _, rel := range []string{"2026/10/2026-10-03.md", "2026/11/2026-11-27.md", "2026/11/2026-11-27-0900.md"} {
+		if !exists(filepath.Join(dir, rel)) {
+			t.Errorf("missing %s", rel)
+		}
+	}
+	entries, _ := s.List()
+	if len(entries) != 3 {
+		t.Fatalf("entries lost: %d", len(entries))
+	}
+	if again, _ := s.Tidy(true); len(again) != 0 {
+		t.Fatalf("second tidy should do nothing: %v", again)
 	}
 }
