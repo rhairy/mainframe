@@ -19,26 +19,25 @@ const (
 	formCancel
 )
 
+// Fields are the two ratings followed by one text box per journal.Sections.
 const (
 	fieldHappiness = iota
 	fieldEnergy
-	fieldMood
-	fieldHappened
-	fieldOnMind
-	fieldCount
+	fieldMood // first text section
 )
 
-var textLabels = [3]string{journal.HeadingMood, journal.HeadingHappened, journal.HeadingOnMind}
+var fieldCount = fieldMood + len(journal.Sections)
 
-// form edits one entry: two ratings and three text sections.
+// form edits one entry: two ratings and the written sections.
 type form struct {
-	entry   *journal.Entry
-	isNew   bool
-	styles  Styles
-	focus   int
-	ratings [2]int
-	areas   [3]textarea.Model
-	width   int
+	entry         *journal.Entry
+	isNew         bool
+	styles        Styles
+	focus         int
+	ratings       [2]int
+	areas         []textarea.Model
+	width, height int
+	compact       bool // small screen: no spacer lines, focused box grows
 
 	confirmDiscard bool
 	err            string
@@ -46,22 +45,16 @@ type form struct {
 
 func newForm(e *journal.Entry, isNew bool, st Styles) *form {
 	f := &form{entry: e, isNew: isNew, styles: st, ratings: [2]int{e.Happiness, e.Energy}}
-	values := [3]string{e.Mood, e.Happened, e.OnMind}
-	placeholders := [3]string{
-		"How are you feeling?",
-		"What happened today?",
-		"What's on your mind?",
-	}
-	for i := range f.areas {
+	for _, sec := range journal.Sections {
 		ta := textarea.New()
 		ta.ShowLineNumbers = false
 		ta.CharLimit = 0
-		ta.Placeholder = placeholders[i]
+		ta.Placeholder = sec.Placeholder
 		ta.Prompt = "│ "
 		styleTextarea(&ta, st)
-		ta.SetValue(values[i])
+		ta.SetValue(*sec.Field(e))
 		ta.Blur()
-		f.areas[i] = ta
+		f.areas = append(f.areas, ta)
 	}
 	f.setFocus(fieldHappiness)
 	return f
@@ -85,12 +78,35 @@ func styleTextarea(ta *textarea.Model, st Styles) {
 }
 
 func (f *form) resize(w, h int) {
-	f.width = w
-	// Title, ratings, labels and spacing take about 8 lines.
-	areaH := max(2, (h-8)/3)
+	f.width, f.height = w, h
+	f.layout()
+}
+
+// layout sizes the text boxes. When there's room every box gets the same
+// height; on smaller screens the focused box grows and the others shrink
+// to a single line.
+func (f *form) layout() {
+	n := len(f.areas)
+	// Title + blank + two ratings, then a blank line and label per section.
+	room := f.height - 4 - 2*n
+	each := room / n
+	f.compact = each < 3
+	if f.compact {
+		// Drop the spacer lines: title + two ratings, then a label per section.
+		room = f.height - 3 - n
+		each = room / n
+	}
+	focused := f.focus - fieldMood
 	for i := range f.areas {
-		f.areas[i].SetWidth(max(20, w-2))
-		f.areas[i].SetHeight(areaH)
+		f.areas[i].SetWidth(max(20, f.width-2))
+		h := max(1, each)
+		if f.compact && focused >= 0 {
+			h = 1
+			if i == focused {
+				h = max(1, room-(n-1))
+			}
+		}
+		f.areas[i].SetHeight(h)
 	}
 }
 
@@ -103,23 +119,31 @@ func (f *form) setFocus(i int) {
 			f.areas[j].Blur()
 		}
 	}
+	if f.height > 0 {
+		f.layout()
+	}
 }
 
 func (f *form) dirty() bool {
 	e := f.entry
-	return f.ratings != [2]int{e.Happiness, e.Energy} ||
-		f.areas[0].Value() != e.Mood ||
-		f.areas[1].Value() != e.Happened ||
-		f.areas[2].Value() != e.OnMind
+	if f.ratings != [2]int{e.Happiness, e.Energy} {
+		return true
+	}
+	for i, sec := range journal.Sections {
+		if f.areas[i].Value() != *sec.Field(e) {
+			return true
+		}
+	}
+	return false
 }
 
 // apply copies the form's values into the entry and returns it.
 func (f *form) apply() *journal.Entry {
 	e := f.entry
 	e.Happiness, e.Energy = f.ratings[0], f.ratings[1]
-	e.Mood = strings.TrimSpace(f.areas[0].Value())
-	e.Happened = strings.TrimSpace(f.areas[1].Value())
-	e.OnMind = strings.TrimSpace(f.areas[2].Value())
+	for i, sec := range journal.Sections {
+		*sec.Field(e) = strings.TrimSpace(f.areas[i].Value())
+	}
 	return e
 }
 
@@ -202,7 +226,11 @@ func (f *form) view() string {
 	if f.isNew {
 		verb = "NEW ENTRY"
 	}
-	b.WriteString(st.Title.Render(fmt.Sprintf("%s · %s", verb, strings.ToUpper(f.entry.Title()))) + "\n\n")
+	gap := "\n"
+	if f.compact {
+		gap = ""
+	}
+	b.WriteString(st.Title.Render(fmt.Sprintf("%s · %s", verb, strings.ToUpper(f.entry.Title()))) + "\n" + gap)
 
 	for i, name := range []string{"HAPPINESS", "ENERGY"} {
 		label := st.Label.Render(fmt.Sprintf("%-10s", name))
@@ -213,12 +241,12 @@ func (f *form) view() string {
 	}
 
 	for i := range f.areas {
-		name := strings.ToUpper(textLabels[i])
+		name := strings.ToUpper(journal.Sections[i].Heading)
 		label := st.Label.Render(name)
 		if f.focus == fieldMood+i {
 			label = st.Focused.Render("▶ " + name)
 		}
-		b.WriteString("\n" + label + "\n")
+		b.WriteString(gap + label + "\n")
 		b.WriteString(f.areas[i].View() + "\n")
 	}
 	return b.String()

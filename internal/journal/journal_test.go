@@ -10,18 +10,21 @@ import (
 func TestRoundTrip(t *testing.T) {
 	loc := time.FixedZone("CST", -6*3600)
 	e := &Entry{
-		Date:      time.Date(2026, 11, 28, 13, 30, 0, 0, loc),
-		Happiness: 4,
-		Energy:    2,
-		Mood:      "Steady",
-		Happened:  "Started a project.\n\nIt went well.",
-		OnMind:    "Lots of things.",
+		Date:       time.Date(2026, 11, 28, 13, 30, 0, 0, loc),
+		Happiness:  4,
+		Energy:     2,
+		Mood:       "Steady",
+		Happened:   "Started a project.\n\nIt went well.",
+		OnMind:     "Lots of things.",
+		FutureSelf: "Went for a walk.",
+		Grateful:   "Coffee.",
 	}
 	got, err := Parse(e.Markdown(), time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Date.Equal(e.Date) || got.Happiness != 4 || got.Energy != 2 || got.Mood != e.Mood || got.Happened != e.Happened || got.OnMind != e.OnMind {
+	if !got.Date.Equal(e.Date) || got.Happiness != 4 || got.Energy != 2 || got.Mood != e.Mood || got.Happened != e.Happened || got.OnMind != e.OnMind ||
+		got.FutureSelf != e.FutureSelf || got.Grateful != e.Grateful {
 		t.Fatalf("round trip mismatch:\nwant %+v\ngot  %+v", e, got)
 	}
 }

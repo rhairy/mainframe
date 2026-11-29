@@ -1,7 +1,9 @@
 # mainframe
 
 A terminal journal. Each entry asks you to rate your happiness and energy from
-1 to 5, then asks for your mood, what happened, and what's on your mind. It
+1 to 5, then asks for your mood, what happened, what's on your mind, what
+your future self would thank you for doing today, and what you're grateful
+for. It
 stamps the current date and saves the entry as a markdown file in a folder you
 choose.
 
@@ -96,6 +98,10 @@ Happiness: 4/5 · Energy: 3/5
 ## What happened
 
 ## What's on my mind
+
+## What would my future self thank me for doing today?
+
+## What am I grateful for today?
 ```
 
 ## Building

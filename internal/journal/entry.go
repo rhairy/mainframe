@@ -11,10 +11,37 @@ import (
 
 // Section headings used in every entry, in order.
 const (
-	HeadingMood     = "Mood"
-	HeadingHappened = "What happened"
-	HeadingOnMind   = "What's on my mind"
+	HeadingMood       = "Mood"
+	HeadingHappened   = "What happened"
+	HeadingOnMind     = "What's on my mind"
+	HeadingFutureSelf = "What would my future self thank me for doing today?"
+	HeadingGrateful   = "What am I grateful for today?"
 )
+
+// Section describes one written prompt in an entry.
+type Section struct {
+	Heading     string
+	Placeholder string
+	Field       func(*Entry) *string
+}
+
+// Sections lists every written prompt, in the order they are asked and saved.
+var Sections = []Section{
+	{HeadingMood, "How are you feeling?", func(e *Entry) *string { return &e.Mood }},
+	{HeadingHappened, "What happened today?", func(e *Entry) *string { return &e.Happened }},
+	{HeadingOnMind, "What's on your mind?", func(e *Entry) *string { return &e.OnMind }},
+	{HeadingFutureSelf, "Something today that future you will be glad you did", func(e *Entry) *string { return &e.FutureSelf }},
+	{HeadingGrateful, "Big or small", func(e *Entry) *string { return &e.Grateful }},
+}
+
+// Text returns all written sections joined together, for searching.
+func (e *Entry) Text() string {
+	parts := make([]string, len(Sections))
+	for i, s := range Sections {
+		parts[i] = *s.Field(e)
+	}
+	return strings.Join(parts, "\n")
+}
 
 // Entry is a single journal entry.
 type Entry struct {
@@ -24,9 +51,11 @@ type Entry struct {
 	Happiness int
 	Energy    int
 
-	Mood     string
-	Happened string
-	OnMind   string
+	Mood       string
+	Happened   string
+	OnMind     string
+	FutureSelf string
+	Grateful   string
 
 	// Path is the file the entry was loaded from or saved to. Empty for new entries.
 	Path string
@@ -82,9 +111,9 @@ func (e *Entry) Markdown() string {
 	if r := e.Ratings(); r != "" {
 		fmt.Fprintf(&b, "\n%s\n", r)
 	}
-	writeSection(&b, HeadingMood, e.Mood)
-	writeSection(&b, HeadingHappened, e.Happened)
-	writeSection(&b, HeadingOnMind, e.OnMind)
+	for _, s := range Sections {
+		writeSection(&b, s.Heading, *s.Field(e))
+	}
 	return b.String()
 }
 
@@ -148,15 +177,11 @@ func Parse(md string, fallback time.Time) (*Entry, error) {
 		}
 		if h, ok := strings.CutPrefix(line, "## "); ok {
 			flush()
-			switch strings.TrimSpace(h) {
-			case HeadingMood:
-				current = &e.Mood
-			case HeadingHappened:
-				current = &e.Happened
-			case HeadingOnMind:
-				current = &e.OnMind
-			default:
-				current = nil
+			current = nil
+			for _, s := range Sections {
+				if strings.EqualFold(strings.TrimSpace(h), s.Heading) {
+					current = s.Field(e)
+				}
 			}
 			continue
 		}

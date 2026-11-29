@@ -234,7 +234,11 @@ func (m *Model) row(text string, selected bool) string {
 
 // entryRunes is the length of the text the typewriter reveals.
 func (m *Model) entryRunes(e *journal.Entry) int {
-	return len([]rune(e.Mood)) + len([]rune(e.Happened)) + len([]rune(e.OnMind))
+	n := 0
+	for _, s := range journal.Sections {
+		n += len([]rune(*s.Field(e)))
+	}
+	return n
 }
 
 // renderEntry draws an entry for reading. budget limits how many runes of
@@ -249,13 +253,9 @@ func (m *Model) renderEntry(e *journal.Entry, budget int) string {
 	if r := e.Ratings(); r != "" {
 		b.WriteString(st.Status.Render(strings.ToUpper(r)) + "\n")
 	}
-	for _, s := range [][2]string{
-		{journal.HeadingMood, e.Mood},
-		{journal.HeadingHappened, e.Happened},
-		{journal.HeadingOnMind, e.OnMind},
-	} {
-		b.WriteString("\n" + st.Label.Render(strings.ToUpper(s[0])) + "\n")
-		text := s[1]
+	for _, sec := range journal.Sections {
+		b.WriteString("\n" + st.Label.Render(strings.ToUpper(sec.Heading)) + "\n")
+		text := *sec.Field(e)
 		if budget < 0 {
 			if text == "" {
 				b.WriteString(st.Muted.Render("(empty)") + "\n")

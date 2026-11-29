@@ -197,7 +197,7 @@ func (q Query) Match(e *Entry) bool {
 		}
 	}
 	if len(q.Words) > 0 {
-		text := strings.ToLower(e.Mood + "\n" + e.Happened + "\n" + e.OnMind)
+		text := strings.ToLower(e.Text())
 		for _, w := range q.Words {
 			if !strings.Contains(text, w) {
 				return false
