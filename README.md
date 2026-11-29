@@ -29,7 +29,9 @@ mainframe tidy           move entries into year/month folders and add
 `o` uses the `editor` setting in the config file, then `$VISUAL`, then
 `$EDITOR`, then nano or vim (Notepad on Windows).
 
-On first run mainframe asks where to keep entries and remembers the answer in
+On first run mainframe asks where to keep entries, suggesting
+`~/Documents/mainframe-journal` (a folder iCloud, OneDrive or Google Drive often back
+up), and remembers the answer in
 your config folder (`mainframe/config.json` under your OS config directory).
 Set `MAINFRAME_CONFIG` to use a different config file.
 

@@ -98,11 +98,12 @@ func ExpandPath(p string) (string, error) {
 	return filepath.Abs(p)
 }
 
-// DefaultJournalDir is suggested on first run.
+// DefaultJournalDir is suggested on first run: ~/Documents/mainframe-journal, which
+// iCloud, OneDrive or Google Drive often back up.
 func DefaultJournalDir() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "journal"
 	}
-	return filepath.Join(home, "Journal")
+	return filepath.Join(home, "Documents", "mainframe-journal")
 }
