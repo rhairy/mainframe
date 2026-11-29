@@ -3,6 +3,7 @@ package journal
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -182,5 +183,81 @@ func TestTidyUsesFileNameWhenNoDateLine(t *testing.T) {
 	moves, errs := s.Tidy(true)
 	if len(errs) > 0 || len(moves) != 1 || !exists(filepath.Join(dir, "2025", "03", "2025-03-14.md")) {
 		t.Fatalf("expected move to 2025/03: %v %v", moves, errs)
+	}
+}
+
+const legacyEntry = `---
+date: 2026-11-04
+tags:
+  - work
+  - travel
+---
+
+# Rough Tuesday
+
+Written on the train.
+
+## Mood
+
+Tired.
+
+### Later
+
+Better after dinner.
+
+## Dreams
+
+Flying again.
+
+## What happened
+
+Missed the 8:15.
+`
+
+func TestLegacyEntryIsPreserved(t *testing.T) {
+	e, err := Parse(legacyEntry, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 11, 4, 0, 0, 0, 0, time.Local); !e.Date.Equal(want) {
+		t.Fatalf("date-only value not read: %v", e.Date)
+	}
+	if !strings.Contains(e.Mood, "### Later") || e.Happened != "Missed the 8:15." {
+		t.Fatalf("sections wrong: %+v", e)
+	}
+	e.Happiness = 3 // edit in mainframe, then save
+	out := e.Markdown()
+	for _, want := range []string{
+		"date: 2026-11-04\n", "happiness: 3", "tags:\n  - work\n  - travel\n",
+		"# Rough Tuesday", "Written on the train.", "Better after dinner.",
+		"## Dreams\n\nFlying again.", "Missed the 8:15.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("saved entry lost %q:\n%s", want, out)
+		}
+	}
+	// Saving again must be stable.
+	again, _ := Parse(out, time.Time{})
+	if again.Markdown() != out {
+		t.Errorf("second save changed the file:\n%s\n---\n%s", out, again.Markdown())
+	}
+	if !strings.Contains(strings.ToLower(e.Text()), "flying") {
+		t.Error("search text should include extra sections")
+	}
+}
+
+func TestDateFormats(t *testing.T) {
+	for _, v := range []string{"2026-11-04", "'2026-11-04'", "2026-11-04 09:30", "2026-11-04T09:30:00", "2026-11-04T09:30:00-06:00"} {
+		if _, ok := ParseDate(v); !ok {
+			t.Errorf("%q not accepted", v)
+		}
+	}
+	fb := time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local)
+	e, err := Parse("---\ndate: sometime\n---\n", fb)
+	if err != nil || !e.Date.Equal(fb) {
+		t.Fatalf("unreadable date should fall back, got %v %v", e, err)
+	}
+	if !strings.Contains(e.Markdown(), "date: sometime") {
+		t.Error("unreadable date should be written back unchanged")
 	}
 }
