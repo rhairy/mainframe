@@ -11,6 +11,7 @@ choose.
 mainframe                browse, read and edit entries
 mainframe new            write a new entry
 mainframe list           print entries, newest first
+mainframe search QUERY   print entries matching QUERY (--files for paths only)
 mainframe folder [path]  show or change the journal folder
 ```
 
@@ -18,7 +19,7 @@ mainframe folder [path]  show or change the journal folder
 
 | Screen | Keys |
 | --- | --- |
-| Browse | `↑/↓` move · `enter` read · `e` edit · `o` open in your editor · `n` new · `s` settings · `q` quit |
+| Browse | `↑/↓` move · `enter` read · `e` edit · `o` open in your editor · `n` new · `/` search · `s` settings · `q` quit |
 | Read | `↑/↓` scroll · `e` edit · `o` open in your editor · `esc` back |
 | Write/edit | `1`-`5` or `←/→` rate · `tab` next field · `ctrl+s` save · `esc` cancel |
 
@@ -28,6 +29,26 @@ mainframe folder [path]  show or change the journal folder
 On first run mainframe asks where to keep entries and remembers the answer in
 your config folder (`mainframe/config.json` under your OS config directory).
 Set `MAINFRAME_CONFIG` to use a different config file.
+
+## Searching
+
+Press `/` on the main screen and type; the list filters as you go. `enter`
+keeps the filter, `esc` clears it. The same queries work on the command line
+with `mainframe search`. Terms are combined, so every one must match:
+
+| Query | Finds entries |
+| --- | --- |
+| `heater` | containing the word anywhere |
+| `"long shift"` | containing the exact phrase |
+| `mood:tired` | with the word in the Mood section |
+| `h:>=4`, `happiness:2` | by happiness rating (`=`, `<`, `<=`, `>`, `>=`) |
+| `e:<3`, `energy:5` | by energy rating |
+| `since:2026-11-01`, `until:2026-11-30`, `on:2026-11-28` | by date |
+| `since:7d`, `since:2w`, `since:3m`, `since:1y`, `since:yesterday` | by relative date |
+
+For example, `mainframe search work e:<=2 since:1m` lists low-energy entries
+mentioning work from the last month. Entries are still plain markdown, so
+tools like `grep` and `rg` work on the folder too.
 
 ## Look and feel
 

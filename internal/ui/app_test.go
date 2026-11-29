@@ -217,3 +217,32 @@ func TestLogoFits(t *testing.T) {
 		t.Fatal("logo should be dropped when too narrow")
 	}
 }
+
+func TestSearchFiltersIndex(t *testing.T) {
+	m, _ := newTestModel(t, false)
+	for i, mood := range []string{"Calm", "Tired", "Calm again"} {
+		if err := m.store.Save(&journal.Entry{Date: fixedNow.AddDate(0, 0, -i-1), Mood: mood, Happiness: i + 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.reload()
+	keys(m, "/", "calm")
+	if !m.searching || len(m.entries) != 2 {
+		t.Fatalf("typing should filter live: searching=%v shown=%d", m.searching, len(m.entries))
+	}
+	keys(m, " ", "h", ":", ">", "=", "3")
+	if len(m.entries) != 1 || m.entries[0].Mood != "Calm again" {
+		t.Fatalf("rating filter not applied: %v", m.entries)
+	}
+	keys(m, "enter")
+	if m.searching || len(m.entries) != 1 {
+		t.Fatal("enter should keep the filter and leave the search box")
+	}
+	if !strings.Contains(m.View(), "1 OF 3 ENTRIES") {
+		t.Fatal("count should show filtered total")
+	}
+	keys(m, "esc")
+	if len(m.entries) != 3 || m.queryText != "" {
+		t.Fatal("esc should clear the filter")
+	}
+}

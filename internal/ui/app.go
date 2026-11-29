@@ -55,9 +55,16 @@ type Model struct {
 
 	boot *bootSeq
 
-	entries []*journal.Entry
+	all     []*journal.Entry // every entry, newest first
+	entries []*journal.Entry // entries shown on the index (after search)
 	cursor  int
 	offset  int
+
+	searching   bool // search box has focus
+	searchInput textinput.Model
+	query       journal.Query
+	queryText   string
+	queryErr    string
 
 	today        []*journal.Entry
 	chooseCursor int
@@ -138,13 +145,65 @@ func (m *Model) afterStartup() {
 
 func (m *Model) reload() {
 	entries, errs := m.store.List()
-	m.entries = entries
+	m.all = entries
 	if len(errs) > 0 {
 		m.errMsg = fmt.Sprintf("%d file(s) could not be read: %v", len(errs), errs[0])
 	}
+	m.applyFilter()
+}
+
+// applyFilter recomputes the shown entries from the current query.
+func (m *Model) applyFilter() {
+	m.entries = m.query.Filter(m.all)
 	if m.cursor >= len(m.entries) {
 		m.cursor = max(0, len(m.entries)-1)
 	}
+}
+
+// setQuery parses text and, if valid, filters the index by it.
+func (m *Model) setQuery(text string) {
+	q, err := journal.ParseQuery(text, m.now())
+	if err != nil {
+		m.queryErr = err.Error()
+		return
+	}
+	m.queryErr = ""
+	m.queryText = strings.TrimSpace(text)
+	m.query = q
+	m.cursor, m.offset = 0, 0
+	m.applyFilter()
+}
+
+func (m *Model) clearQuery() {
+	m.searching = false
+	m.searchInput.Blur()
+	m.queryErr = ""
+	m.setQuery("")
+}
+
+func (m *Model) updateSearch(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if k, ok := msg.(tea.KeyMsg); ok {
+		switch k.String() {
+		case "esc":
+			m.clearQuery()
+			return m, nil
+		case "enter", "down", "up":
+			m.searching = false
+			m.searchInput.Blur()
+			if m.queryErr != "" {
+				m.searchInput.SetValue(m.queryText)
+				m.queryErr = ""
+			}
+			return m, nil
+		}
+	}
+	var cmd tea.Cmd
+	before := m.searchInput.Value()
+	m.searchInput, cmd = m.searchInput.Update(msg)
+	if v := m.searchInput.Value(); v != before {
+		m.setQuery(v)
+	}
+	return m, cmd
 }
 
 // beginNew starts a new entry, first offering today's entries for editing.
@@ -367,6 +426,9 @@ func (m *Model) updateSetup(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) updateBrowse(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.searching {
+		return m.updateSearch(msg)
+	}
 	k, ok := msg.(tea.KeyMsg)
 	if !ok {
 		return m, nil
@@ -375,6 +437,22 @@ func (m *Model) updateBrowse(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch k.String() {
 	case "q":
 		return m, tea.Quit
+	case "/":
+		if m.searchInput.Prompt == "" {
+			m.searchInput = m.newTextInput("")
+			m.searchInput.Prompt = "/ "
+			m.searchInput.Placeholder = "words, mood:tired, h:>=4, e:<3, since:2w, on:2026-11-28"
+			m.searchInput.PlaceholderStyle = m.styles.Muted
+		}
+		m.searching = true
+		m.searchInput.SetValue(m.queryText)
+		m.searchInput.CursorEnd()
+		return m, m.searchInput.Focus()
+	case "esc":
+		if !m.query.Empty() {
+			m.clearQuery()
+		}
+		return m, nil
 	case "up", "k":
 		if m.cursor > 0 {
 			m.cursor--
@@ -575,10 +653,28 @@ func (m *Model) innerSize() (int, int) {
 	return m.width - 4, m.height - 6
 }
 
+// showLogo reports whether the lo-fi logo is drawn above the index.
+func (m *Model) showLogo() bool {
+	w, h := m.innerSize()
+	return m.styles.lofi && h >= 18 && m.styles.logo(w) != ""
+}
+
+// searchBarShown reports whether the search line is drawn above the index.
+func (m *Model) searchBarShown() bool {
+	return m.searching || m.queryText != ""
+}
+
 // listHeight is how many entry rows fit on the browse screen.
 func (m *Model) listHeight() int {
 	_, h := m.innerSize()
-	return max(1, h-2)
+	h -= 2 // column header and "more" line
+	if m.showLogo() {
+		h -= 4
+	}
+	if m.searchBarShown() {
+		h -= 2
+	}
+	return max(1, h)
 }
 
 // fit pads or cuts s to exactly h lines.

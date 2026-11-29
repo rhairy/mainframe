@@ -50,7 +50,12 @@ func (m *Model) View() string {
 	default:
 		section = "INDEX"
 		body = m.viewBrowse()
-		help = "↑/↓ move · enter read · e edit · o editor · n new · s settings · q quit"
+		help = "↑/↓ move · enter read · e edit · o editor · n new · / search · s settings · q quit"
+		if m.searching {
+			help = "type to filter · enter keep filter · esc clear"
+		} else if !m.query.Empty() {
+			help = "↑/↓ move · enter read · e edit · / change search · esc clear search · q quit"
+		}
 	}
 	return m.frame(section, body, help)
 }
@@ -70,7 +75,11 @@ func (m *Model) frame(section, body, help string) string {
 	}
 	right := ""
 	if m.store != nil {
-		right = st.Muted.Render(strings.ToUpper(plural(len(m.entries), "entry", "entries")))
+		count := plural(len(m.all), "entry", "entries")
+		if !m.query.Empty() {
+			count = fmt.Sprintf("%d of %s", len(m.entries), count)
+		}
+		right = st.Muted.Render(strings.ToUpper(count))
 	}
 
 	body = fit(body, h)
@@ -130,14 +139,29 @@ func (m *Model) viewChoose() string {
 func (m *Model) viewBrowse() string {
 	st := m.styles
 	var b strings.Builder
-	if w, h := m.innerSize(); st.lofi && h >= 18 {
-		if lg := st.logo(w); lg != "" {
-			b.WriteString(lg + "\n\n")
+	if m.showLogo() {
+		w, _ := m.innerSize()
+		b.WriteString(st.logo(w) + "\n\n")
+	}
+	if m.searchBarShown() {
+		switch {
+		case m.searching:
+			b.WriteString(m.searchInput.View())
+		default:
+			b.WriteString(st.Label.Render("FILTER ") + st.Focused.Render(m.queryText))
 		}
+		if m.queryErr != "" {
+			b.WriteString("  " + st.Error.Render(" "+m.queryErr+" "))
+		}
+		b.WriteString("\n\n")
 	}
 	b.WriteString(st.Label.Render("  DATE             TIME       RATING  MOOD") + "\n")
 	if len(m.entries) == 0 {
-		b.WriteString("\n" + st.Muted.Render("No entries on file. Press n to write the first one.") + "\n")
+		msg := "No entries on file. Press n to write the first one."
+		if len(m.all) > 0 {
+			msg = "No entries match. Press esc to clear the search."
+		}
+		b.WriteString("\n" + st.Muted.Render(msg) + "\n")
 		return b.String()
 	}
 

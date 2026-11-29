@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -20,8 +21,17 @@ Usage:
   mainframe                browse, read and edit entries
   mainframe new            write a new entry
   mainframe list           list entries, newest first
+  mainframe search QUERY   list entries matching QUERY (--files prints paths only)
   mainframe folder [path]  show or change the journal folder
   mainframe help           show this help
+
+Search queries combine terms with AND:
+  heater "long shift"      words or phrases anywhere in an entry
+  mood:tired               words in the Mood section
+  h:>=4  happiness:2       happiness rating (= < <= > >=)
+  e:<3   energy:5          energy rating
+  since:2026-11-01  until:2026-11-30  on:2026-11-28
+  since:7d  since:2w  since:3m  since:1y  since:yesterday
 `
 
 func main() {
@@ -65,7 +75,7 @@ func run(args []string, out io.Writer) error {
 		}
 		_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
 		return err
-	case "list":
+	case "list", "search":
 		cfg, ok, err := config.Load()
 		if err != nil {
 			return err
@@ -78,7 +88,25 @@ func run(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return list(store, out)
+		q := journal.Query{}
+		filesOnly := false
+		if cmd == "search" {
+			var words []string
+			for _, a := range args[1:] {
+				if a == "--files" || a == "-f" {
+					filesOnly = true
+					continue
+				}
+				if strings.ContainsAny(a, " \t") {
+					a = `"` + a + `"` // keep a quoted shell argument as one phrase
+				}
+				words = append(words, a)
+			}
+			if q, err = journal.ParseQuery(strings.Join(words, " "), time.Now()); err != nil {
+				return err
+			}
+		}
+		return list(store, q, filesOnly, out)
 	default:
 		fmt.Fprint(out, usage)
 		return fmt.Errorf("unknown command %q", cmd)
@@ -105,16 +133,25 @@ func setFolder(path string, out io.Writer) error {
 	return nil
 }
 
-func list(store *journal.Store, out io.Writer) error {
-	entries, errs := store.List()
+func list(store *journal.Store, q journal.Query, filesOnly bool, out io.Writer) error {
+	all, errs := store.List()
+	entries := q.Filter(all)
 	for _, err := range errs {
 		fmt.Fprintln(os.Stderr, "skipped:", err)
 	}
-	if len(entries) == 0 {
+	if len(all) == 0 {
 		fmt.Fprintln(out, "No entries yet. Run `mainframe new` to write one.")
 		return nil
 	}
+	if len(entries) == 0 {
+		fmt.Fprintln(os.Stderr, "No entries match.")
+		return nil
+	}
 	for _, e := range entries {
+		if filesOnly {
+			fmt.Fprintln(out, e.Path)
+			continue
+		}
 		mood, _, _ := strings.Cut(e.Mood, "\n")
 		fmt.Fprintf(out, "%s  %-28s  %-3s %-3s %s\n", e.Date.Format("2006-01-02 15:04"), e.Title(),
 			rating("H", e.Happiness), rating("E", e.Energy), mood)
