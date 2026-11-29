@@ -58,7 +58,8 @@ func TestWriteNewEntry(t *testing.T) {
 	if m.screen != scrForm {
 		t.Fatalf("expected form, got screen %d", m.screen)
 	}
-	keys(m, "4", "3", "Calm", "tab", "Wrote code", "tab", "Step three", "tab", "Stretched", "tab", "Sunshine", "ctrl+s")
+	keys(m, "4", "3", "Good day overall", "enter", "work, home", "enter",
+		"Calm", "tab", "Wrote code", "tab", "Step three", "tab", "Stretched", "tab", "Sunshine", "ctrl+s")
 	if m.screen != scrBrowse {
 		t.Fatalf("expected browse after save, got %d (%s)", m.screen, m.form.err)
 	}
@@ -68,10 +69,11 @@ func TestWriteNewEntry(t *testing.T) {
 	}
 	e, _ := journal.Parse(string(data), time.Time{})
 	if e.Happiness != 4 || e.Energy != 3 || e.Mood != "Calm" || e.Happened != "Wrote code" || e.OnMind != "Step three" ||
+		e.SummaryText != "Good day overall" || strings.Join(e.Tags, "|") != "work|home" ||
 		e.FutureSelf != "Stretched" || e.Grateful != "Sunshine" {
 		t.Fatalf("unexpected entry: %+v", e)
 	}
-	if !strings.Contains(m.View(), "Calm") {
+	if !strings.Contains(m.View(), "Good day overall") {
 		t.Fatal("browse view should list the new entry")
 	}
 }

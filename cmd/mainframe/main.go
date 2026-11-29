@@ -31,6 +31,7 @@ Usage:
 Search queries combine terms with AND:
   heater "long shift"      words or phrases anywhere in an entry
   mood:tired               words in the Mood section
+  tag:guitar  #guitar      entries with that tag
   h:>=4  happiness:2       happiness rating (= < <= > >=)
   e:<3   energy:5          energy rating
   since:2026-11-01  until:2026-11-30  on:2026-11-28

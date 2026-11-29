@@ -253,6 +253,12 @@ func (m *Model) renderEntry(e *journal.Entry, budget int) string {
 	if r := e.Ratings(); r != "" {
 		b.WriteString(st.Status.Render(strings.ToUpper(r)) + "\n")
 	}
+	if len(e.Tags) > 0 {
+		b.WriteString(st.Muted.Render("TAGS ") + st.Text.Render("#"+strings.Join(e.Tags, "  #")) + "\n")
+	}
+	if e.SummaryText != "" {
+		b.WriteString("\n" + wrap.Bold(true).Render(e.SummaryText) + "\n")
+	}
 	for _, blk := range e.Blocks() {
 		if blk.Text == "" && !blk.Prompt {
 			continue

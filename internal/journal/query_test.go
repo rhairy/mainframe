@@ -9,7 +9,7 @@ func TestQuery(t *testing.T) {
 	now := time.Date(2026, 11, 28, 22, 0, 0, 0, time.Local)
 	day := func(d int) time.Time { return time.Date(2026, 11, d, 20, 0, 0, 0, time.Local) }
 	entries := []*Entry{
-		{Date: day(28), Happiness: 4, Energy: 2, Mood: "Calm", Happened: "Fixed the heater", OnMind: "The weekend"},
+		{Date: day(28), Happiness: 4, Energy: 2, Mood: "Calm", Happened: "Fixed the heater", OnMind: "The weekend", Tags: []string{"home", "Big Project"}},
 		{Date: day(20), Happiness: 2, Energy: 4, Mood: "Tired but restless", Happened: "Long shift"},
 		{Date: day(1), Mood: "Fine", Happened: "Heater broke, called the landlord"},
 	}
@@ -30,6 +30,10 @@ func TestQuery(t *testing.T) {
 		{"on:2026-11-28", []int{0}},
 		{"since:1w", []int{0}},
 		{"since:yesterday heater", []int{0}},
+		{"tag:home", []int{0}},
+		{"#HOME", []int{0}},
+		{`tag:"big project"`, []int{0}},
+		{"tag:work", []int{}},
 	}
 	for _, c := range cases {
 		q, err := ParseQuery(c.q, now)

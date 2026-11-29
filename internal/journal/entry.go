@@ -66,6 +66,11 @@ type Entry struct {
 	Happiness int
 	Energy    int
 
+	// SummaryText is a one-sentence summary written by the user, and Tags
+	// label the entry. Both live in the front matter.
+	SummaryText string
+	Tags        []string
+
 	Mood       string
 	Happened   string
 	OnMind     string
@@ -84,6 +89,8 @@ type Entry struct {
 	loaded     bool
 	front      []frontLine
 	dateParsed time.Time // date as first read; an unchanged date is written back verbatim
+	summaryRaw string    // summary as first read
+	tagsRaw    []string  // tags as first read
 	title      string    // original "# " line text, if any
 	hadRatings bool      // file had mainframe's "Happiness: 4/5" summary line
 	dateOnly   bool      // the date has no time of day
@@ -93,7 +100,7 @@ type Entry struct {
 // frontLine is one line of front matter. role says which value it holds.
 type frontLine struct {
 	raw  string
-	role string // "", "date", "happiness" or "energy"
+	role string // "", "date", "happiness", "energy", "summary", "tags" or "tagitem"
 	key  string
 }
 
@@ -152,9 +159,12 @@ func (e *Entry) HasTime() bool {
 	return !e.dateOnly
 }
 
-// Summary is a one-line preview: the mood if there is one, otherwise the
-// first line of text in the entry.
+// Summary is a one-line preview: the written summary if there is one, then
+// the mood, otherwise the first line of text in the entry.
 func (e *Entry) Summary() string {
+	if s := strings.TrimSpace(e.SummaryText); s != "" {
+		return s
+	}
 	if m := firstLine(e.Mood); m != "" {
 		return m
 	}
@@ -177,7 +187,7 @@ func firstLine(s string) string {
 
 // Text returns all of the entry's text, for searching.
 func (e *Entry) Text() string {
-	parts := []string{e.title}
+	parts := []string{e.title, e.SummaryText, strings.Join(e.Tags, " ")}
 	for _, b := range e.Blocks() {
 		parts = append(parts, b.Heading, b.Text)
 	}
@@ -267,15 +277,26 @@ func (e *Entry) writeFront(b *strings.Builder) {
 		"date":      e.Date.Format(time.RFC3339),
 		"happiness": rating(e.Happiness),
 		"energy":    rating(e.Energy),
+		"summary":   quoteYAML(strings.TrimSpace(e.SummaryText)),
+		"tags":      flowList(e.Tags),
 	}
+	tagsSame := equalStrings(e.Tags, e.tagsRaw)
 	written := map[string]bool{}
 	for _, l := range e.front {
 		switch {
-		case l.role == "date" && e.Date.Equal(e.dateParsed):
+		case l.role == "date" && e.Date.Equal(e.dateParsed),
+			l.role == "summary" && strings.TrimSpace(e.SummaryText) == e.summaryRaw,
+			(l.role == "tags" || l.role == "tagitem") && tagsSame:
 			b.WriteString(l.raw + "\n") // unchanged: keep exactly as written
+		case l.role == "tagitem":
+			// Changed tags are rewritten on the tags: line as [a, b].
 		case l.role != "":
 			if v := values[l.role]; v != "" {
-				b.WriteString(replaceValue(l.raw, l.key, v) + "\n")
+				if l.role == "summary" || l.role == "tags" {
+					b.WriteString(l.key + ": " + v + "\n") // no trailing comment to keep
+				} else {
+					b.WriteString(replaceValue(l.raw, l.key, v) + "\n")
+				}
 			}
 		default:
 			b.WriteString(l.raw + "\n")
@@ -284,12 +305,101 @@ func (e *Entry) writeFront(b *strings.Builder) {
 			written[l.role] = true
 		}
 	}
-	for _, role := range []string{"date", "happiness", "energy"} {
+	for _, role := range []string{"date", "happiness", "energy", "summary", "tags"} {
 		if !written[role] && values[role] != "" {
 			fmt.Fprintf(b, "%s: %s\n", role, values[role])
 		}
 	}
 	b.WriteString("---\n")
+}
+
+// quoteYAML writes s as a double-quoted YAML string, or "" for empty.
+func quoteYAML(s string) string {
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "\\", "\\\\")
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	s = strings.ReplaceAll(s, "\n", " ")
+	return `"` + s + `"`
+}
+
+// unquoteYAML reads a plain, 'single' or "double" quoted YAML scalar.
+func unquoteYAML(v string) string {
+	v = strings.TrimSpace(v)
+	switch {
+	case strings.HasPrefix(v, `"`):
+		if end := strings.LastIndex(v, `"`); end > 0 {
+			inner := v[1:end]
+			inner = strings.ReplaceAll(inner, `\"`, `"`)
+			return strings.ReplaceAll(inner, `\\`, `\`)
+		}
+	case strings.HasPrefix(v, "'"):
+		if end := strings.LastIndex(v, "'"); end > 0 {
+			return strings.ReplaceAll(v[1:end], "''", "'")
+		}
+	}
+	return stripComment(v)
+}
+
+// flowList writes tags as a YAML flow list: [a, b, "c, d"].
+func flowList(tags []string) string {
+	if len(tags) == 0 {
+		return ""
+	}
+	parts := make([]string, len(tags))
+	for i, t := range tags {
+		if strings.ContainsAny(t, ",[]{}:#\"'") {
+			t = quoteYAML(t)
+		}
+		parts[i] = t
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+// ParseTags reads tags typed as "a, b, c" or written as "[a, b, c]".
+func ParseTags(v string) []string {
+	v = strings.TrimSpace(v)
+	v = strings.TrimSuffix(strings.TrimPrefix(v, "["), "]")
+	var out []string
+	var cur strings.Builder
+	quote := rune(0)
+	flush := func() {
+		if t := unquoteYAML(cur.String()); t != "" {
+			out = append(out, t)
+		}
+		cur.Reset()
+	}
+	for _, r := range v {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+			cur.WriteRune(r)
+		case r == '"' || r == '\'':
+			quote = r
+			cur.WriteRune(r)
+		case r == ',':
+			flush()
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	flush()
+	return out
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func rating(n int) string {
@@ -391,6 +501,7 @@ func Parse(md string, fallback time.Time) (*Entry, error) {
 	}
 	ratingSet := map[string]bool{}
 	hasDate := false
+	inTagList := false
 
 	for sc.Scan() {
 		line := sc.Text()
@@ -405,6 +516,14 @@ func Parse(md string, fallback time.Time) (*Entry, error) {
 				continue
 			}
 			fl := frontLine{raw: line}
+			trimmed := strings.TrimSpace(line)
+			if inTagList && strings.HasPrefix(trimmed, "- ") {
+				e.Tags = append(e.Tags, unquoteYAML(strings.TrimPrefix(trimmed, "- ")))
+				fl.role = "tagitem"
+				e.front = append(e.front, fl)
+				continue
+			}
+			inTagList = false
 			k, v, ok := strings.Cut(line, ":")
 			key := strings.TrimSpace(k)
 			if ok && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
@@ -428,6 +547,16 @@ func Parse(md string, fallback time.Time) (*Entry, error) {
 						ratingSet["energy"] = true
 						fl.role, fl.key = "energy", key
 					}
+				case "summary":
+					e.SummaryText = unquoteYAML(v)
+					fl.role, fl.key = "summary", key
+				case "tags":
+					if strings.TrimSpace(stripComment(v)) == "" {
+						inTagList = true // block list of "- tag" lines follows
+					} else {
+						e.Tags = ParseTags(stripComment(v))
+					}
+					fl.role, fl.key = "tags", key
 				}
 			}
 			e.front = append(e.front, fl)
@@ -468,6 +597,8 @@ func Parse(md string, fallback time.Time) (*Entry, error) {
 	}
 	e.Notes = strings.TrimSpace(strings.Join(notes, "\n"))
 	e.dateParsed = e.Date
+	e.summaryRaw = strings.TrimSpace(e.SummaryText)
+	e.tagsRaw = append([]string(nil), e.Tags...)
 	if !hasDate {
 		// Fallback dates from a file name like 2026-11-28.md are midnight.
 		h, m, sec := e.Date.Clock()

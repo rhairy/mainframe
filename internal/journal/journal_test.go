@@ -344,3 +344,45 @@ func TestPreMainframeLayout(t *testing.T) {
 		t.Errorf("not stable across saves")
 	}
 }
+
+func TestSummaryAndTags(t *testing.T) {
+	e := NewEntry(time.Date(2026, 11, 28, 21, 0, 0, 0, time.Local))
+	e.SummaryText = `A "good" day: ran #3`
+	e.Tags = []string{"running", "Big Project", "a, b"}
+	out := e.Markdown()
+	if !strings.Contains(out, `summary: "A \"good\" day: ran #3"`) || !strings.Contains(out, `tags: [running, Big Project, "a, b"]`) {
+		t.Fatalf("front matter wrong:\n%s", out)
+	}
+	back, _ := Parse(out, time.Time{})
+	if back.SummaryText != e.SummaryText || !equalStrings(back.Tags, e.Tags) {
+		t.Fatalf("round trip: %q %q", back.SummaryText, back.Tags)
+	}
+	if back.Summary() != e.SummaryText {
+		t.Fatal("written summary should be the preview")
+	}
+
+	// Block-style tag lists are read, kept when unchanged, and rewritten
+	// as a flow list when edited.
+	src := "---\ndate: 2026-10-02\ntags:\n  - one\n  - two\nother: x\n---\n\nBody\n"
+	e2, _ := Parse(src, time.Time{})
+	if !equalStrings(e2.Tags, []string{"one", "two"}) {
+		t.Fatalf("block tags: %q", e2.Tags)
+	}
+	if !strings.Contains(e2.Markdown(), "tags:\n  - one\n  - two\nother: x\n") {
+		t.Fatalf("unchanged block list not kept:\n%s", e2.Markdown())
+	}
+	e2.Tags = append(e2.Tags, "three")
+	out2 := e2.Markdown()
+	if !strings.Contains(out2, "tags: [one, two, three]\nother: x\n") || strings.Contains(out2, "- one") {
+		t.Fatalf("edited tags not rewritten:\n%s", out2)
+	}
+
+	// The older layout's flow list is read as-is.
+	e3, _ := Parse(preMainframeEntry, time.Time{})
+	if !equalStrings(e3.Tags, []string{"running", "books"}) {
+		t.Fatalf("flow tags: %q", e3.Tags)
+	}
+	if got := ParseTags(" a,b , c "); !equalStrings(got, []string{"a", "b", "c"}) {
+		t.Fatalf("typed tags: %q", got)
+	}
+}

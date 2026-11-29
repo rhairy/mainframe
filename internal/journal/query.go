@@ -14,6 +14,7 @@ import (
 //
 //	heater              word or phrase anywhere in the entry ("quoted phrase" works)
 //	mood:tired          word in the Mood section only
+//	tag:guitar  #guitar entry has that tag
 //	happiness:>=4  h:4  happiness rating; operators = < <= > >=
 //	energy:<3      e:2  energy rating
 //	since:2026-11-01    on or after a date; also 7d, 4w, 3m, 1y ago
@@ -22,6 +23,7 @@ import (
 type Query struct {
 	Words     []string
 	MoodWords []string
+	Tags      []string
 	Happiness []ratingCond
 	Energy    []ratingCond
 	Since     time.Time
@@ -53,7 +55,7 @@ func (c ratingCond) match(v int) bool {
 
 // Empty reports whether the query has no conditions.
 func (q Query) Empty() bool {
-	return len(q.Words) == 0 && len(q.MoodWords) == 0 && len(q.Happiness) == 0 &&
+	return len(q.Words) == 0 && len(q.MoodWords) == 0 && len(q.Tags) == 0 && len(q.Happiness) == 0 &&
 		len(q.Energy) == 0 && q.Since.IsZero() && q.Until.IsZero()
 }
 
@@ -61,6 +63,10 @@ func (q Query) Empty() bool {
 func ParseQuery(s string, now time.Time) (Query, error) {
 	var q Query
 	for _, tok := range tokenize(s) {
+		if t, ok := strings.CutPrefix(tok, "#"); ok && t != "" {
+			q.Tags = append(q.Tags, strings.ToLower(t))
+			continue
+		}
 		key, val, hasKey := strings.Cut(tok, ":")
 		if !hasKey || val == "" {
 			q.Words = append(q.Words, strings.ToLower(tok))
@@ -78,6 +84,8 @@ func ParseQuery(s string, now time.Time) (Query, error) {
 			q.Energy = append(q.Energy, c)
 		case "mood":
 			q.MoodWords = append(q.MoodWords, strings.ToLower(val))
+		case "tag", "tags":
+			q.Tags = append(q.Tags, strings.ToLower(val))
 		case "since", "from", "after":
 			q.Since, err = parseDay(val, now)
 		case "until", "to", "before":
@@ -185,6 +193,18 @@ func (q Query) Match(e *Entry) bool {
 	}
 	for _, c := range q.Energy {
 		if !c.match(e.Energy) {
+			return false
+		}
+	}
+	for _, want := range q.Tags {
+		found := false
+		for _, t := range e.Tags {
+			if strings.EqualFold(t, want) {
+				found = true
+				break
+			}
+		}
+		if !found {
 			return false
 		}
 	}

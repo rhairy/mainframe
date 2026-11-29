@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textarea"
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
@@ -19,10 +20,12 @@ const (
 	formCancel
 )
 
-// Fields are the two ratings followed by the text boxes.
+// Fields are the two ratings, the summary and tags lines, then the text boxes.
 const (
 	fieldHappiness = iota
 	fieldEnergy
+	fieldSummary
+	fieldTags
 	fieldMood // first text box
 )
 
@@ -51,6 +54,8 @@ type form struct {
 	styles        Styles
 	focus         int
 	ratings       [2]int
+	summary       textinput.Model
+	tags          textinput.Model
 	fields        []textField
 	areas         []textarea.Model
 	width, height int
@@ -62,6 +67,18 @@ type form struct {
 
 func newForm(e *journal.Entry, isNew bool, st Styles) *form {
 	f := &form{entry: e, isNew: isNew, styles: st, ratings: [2]int{e.Happiness, e.Energy}}
+	newLine := func(value, placeholder string) textinput.Model {
+		ti := textinput.New()
+		ti.Prompt = ""
+		ti.Placeholder = placeholder
+		ti.PlaceholderStyle = st.Muted
+		ti.TextStyle = st.Text
+		ti.Cursor.Style = st.Focused
+		ti.SetValue(value)
+		return ti
+	}
+	f.summary = newLine(e.SummaryText, "One sentence about today")
+	f.tags = newLine(strings.Join(e.Tags, ", "), "comma, separated, tags")
 	f.fields = textFieldsFor(e)
 	for _, fld := range f.fields {
 		ta := textarea.New()
@@ -107,16 +124,20 @@ func (f *form) resize(w, h int) {
 // to a single line.
 func (f *form) layout() {
 	n := len(f.areas)
-	// Title + blank + two ratings, then a blank line and label per section.
-	room := f.height - 4 - 2*n
+	// Title + blank + two ratings + summary + tags, then a blank line and
+	// label per section.
+	room := f.height - 6 - 2*n
 	each := room / n
 	f.compact = each < 3
 	if f.compact {
-		// Drop the spacer lines: title + two ratings, then a label per section.
-		room = f.height - 3 - n
+		// Drop the spacer lines: title, ratings, summary, tags, then a label
+		// per section.
+		room = f.height - 5 - n
 		each = room / n
 	}
 	focused := f.focus - fieldMood
+	f.summary.Width = max(10, f.width-12)
+	f.tags.Width = max(10, f.width-12)
 	for i := range f.areas {
 		f.areas[i].SetWidth(max(20, f.width-2))
 		h := max(1, each)
@@ -132,6 +153,14 @@ func (f *form) layout() {
 
 func (f *form) setFocus(i int) {
 	f.focus = (i + f.fieldCount()) % f.fieldCount()
+	f.summary.Blur()
+	f.tags.Blur()
+	switch f.focus {
+	case fieldSummary:
+		f.summary.Focus()
+	case fieldTags:
+		f.tags.Focus()
+	}
 	for j := range f.areas {
 		if j == f.focus-fieldMood {
 			f.areas[j].Focus()
@@ -146,7 +175,9 @@ func (f *form) setFocus(i int) {
 
 func (f *form) dirty() bool {
 	e := f.entry
-	if f.ratings != [2]int{e.Happiness, e.Energy} {
+	if f.ratings != [2]int{e.Happiness, e.Energy} ||
+		strings.TrimSpace(f.summary.Value()) != strings.TrimSpace(e.SummaryText) ||
+		strings.Join(journal.ParseTags(f.tags.Value()), ",") != strings.Join(e.Tags, ",") {
 		return true
 	}
 	for i, fld := range f.fields {
@@ -161,6 +192,8 @@ func (f *form) dirty() bool {
 func (f *form) apply() *journal.Entry {
 	e := f.entry
 	e.Happiness, e.Energy = f.ratings[0], f.ratings[1]
+	e.SummaryText = strings.TrimSpace(f.summary.Value())
+	e.Tags = journal.ParseTags(f.tags.Value())
 	for i, fld := range f.fields {
 		*fld.field(e) = strings.TrimSpace(f.areas[i].Value())
 	}
@@ -180,7 +213,7 @@ func (f *form) update(msg tea.Msg) (formResult, tea.Cmd) {
 	}
 	// Fast typing can arrive as several runes in one message. Ratings act on
 	// single keys, so split them up while a rating field has focus.
-	if isKey && k.Type == tea.KeyRunes && len(k.Runes) > 1 && f.focus < fieldMood {
+	if isKey && k.Type == tea.KeyRunes && len(k.Runes) > 1 && f.focus < fieldSummary {
 		var cmds []tea.Cmd
 		for _, r := range k.Runes {
 			res, cmd := f.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}, Alt: k.Alt})
@@ -208,10 +241,24 @@ func (f *form) update(msg tea.Msg) (formResult, tea.Cmd) {
 			f.setFocus(f.focus - 1)
 			return formContinue, nil
 		}
-		if f.focus < fieldMood {
+		if f.focus < fieldSummary {
 			f.updateRating(k)
 			return formContinue, nil
 		}
+		if f.focus < fieldMood && k.String() == "enter" {
+			f.setFocus(f.focus + 1)
+			return formContinue, nil
+		}
+	}
+	if f.focus == fieldSummary {
+		var cmd tea.Cmd
+		f.summary, cmd = f.summary.Update(msg)
+		return formContinue, cmd
+	}
+	if f.focus == fieldTags {
+		var cmd tea.Cmd
+		f.tags, cmd = f.tags.Update(msg)
+		return formContinue, cmd
 	}
 	if f.focus >= fieldMood {
 		var cmd tea.Cmd
@@ -259,6 +306,16 @@ func (f *form) view() string {
 		}
 		b.WriteString(label + " " + f.ratingBar(f.ratings[i], f.focus == i) + "\n")
 	}
+	for i, line := range []struct {
+		name string
+		in   textinput.Model
+	}{{"SUMMARY", f.summary}, {"TAGS", f.tags}} {
+		label := st.Label.Render(fmt.Sprintf("%-10s", line.name))
+		if f.focus == fieldSummary+i {
+			label = st.Focused.Render(fmt.Sprintf("%-10s", line.name))
+		}
+		b.WriteString(label + " " + line.in.View() + "\n")
+	}
 
 	for i := range f.areas {
 		name := strings.ToUpper(f.fields[i].label)
@@ -279,7 +336,7 @@ func (f *form) help() string {
 		return "DISCARD CHANGES? y to discard · any other key keeps editing"
 	case f.err != "":
 		return "ERROR: " + f.err
-	case f.focus < fieldMood:
+	case f.focus < fieldSummary:
 		return "1-5 or ←/→ rate · 0 clear · tab next · ctrl+s save · esc cancel"
 	default:
 		return "tab next · shift+tab back · ctrl+s save · esc cancel"

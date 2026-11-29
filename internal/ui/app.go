@@ -445,7 +445,7 @@ func (m *Model) updateBrowse(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.searchInput.Prompt == "" {
 			m.searchInput = m.newTextInput("")
 			m.searchInput.Prompt = "/ "
-			m.searchInput.Placeholder = "words, mood:tired, h:>=4, e:<3, since:2w, on:2026-11-28"
+			m.searchInput.Placeholder = "words, #tag, mood:tired, h:>=4, e:<3, since:2w, on:2026-11-28"
 			m.searchInput.PlaceholderStyle = m.styles.Muted
 		}
 		m.searching = true

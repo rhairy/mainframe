@@ -32,6 +32,15 @@ On first run mainframe asks where to keep entries and remembers the answer in
 your config folder (`mainframe/config.json` under your OS config directory).
 Set `MAINFRAME_CONFIG` to use a different config file.
 
+Each entry also has a one-line **summary** and **tags**, typed on the write
+screen just under the ratings (tags are comma separated). The summary is what
+the index shows for the entry.
+
+Entries written before mainframe are read too: free text above the first
+`##` section appears as Notes, `mood:` ratings count as happiness, and
+headings like "On my mind" or "Grateful for" match mainframe's prompts.
+Saving one of these keeps its layout, keys, comments and extra sections.
+
 ## Searching
 
 Press `/` on the main screen and type; the list filters as you go. `enter`
@@ -43,6 +52,7 @@ with `mainframe search`. Terms are combined, so every one must match:
 | `heater` | containing the word anywhere |
 | `"long shift"` | containing the exact phrase |
 | `mood:tired` | with the word in the Mood section |
+| `tag:guitar`, `#guitar` | with that tag |
 | `h:>=4`, `happiness:2` | by happiness rating (`=`, `<`, `<=`, `>`, `>=`) |
 | `e:<3`, `energy:5` | by energy rating |
 | `since:2026-11-01`, `until:2026-11-30`, `on:2026-11-28` | by date |
@@ -87,6 +97,8 @@ keep an answer as it is.
 date: 2026-11-28T13:30:00-06:00
 happiness: 4
 energy: 3
+summary: "One sentence about the day"
+tags: [work, running]
 ---
 
 # Saturday, November 28, 2026
