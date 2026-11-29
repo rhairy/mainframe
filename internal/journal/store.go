@@ -28,6 +28,37 @@ func NewStore(dir string) (*Store, error) {
 // entryName matches journal entry file names: they start with a date.
 var entryName = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}.*\.md$`)
 
+// DateFromName reads the date (and time, if present) from an entry file
+// name such as 2026-11-28.md, 2026-11-28-2145.md or 2026-11-28-214501.md,
+// in local time.
+func DateFromName(name string) (time.Time, bool) {
+	name = strings.TrimSuffix(name, ".md")
+	if len(name) < 10 {
+		return time.Time{}, false
+	}
+	day, err := time.ParseInLocation("2006-01-02", name[:10], time.Local)
+	if err != nil {
+		return time.Time{}, false
+	}
+	rest := name[10:]
+	if len(rest) > 1 && rest[0] == '-' {
+		digits := rest[1:]
+		if i := strings.IndexByte(digits, '-'); i >= 0 {
+			digits = digits[:i] // drop a -2 style counter
+		}
+		for _, layout := range []string{"150405", "1504"} {
+			if len(digits) == len(layout) {
+				if t, err := time.ParseInLocation(layout, digits, time.Local); err == nil {
+					return day.Add(time.Duration(t.Hour())*time.Hour +
+						time.Duration(t.Minute())*time.Minute +
+						time.Duration(t.Second())*time.Second), true
+				}
+			}
+		}
+	}
+	return day, true
+}
+
 // FolderFor is the year/month folder an entry dated t belongs in.
 func (s *Store) FolderFor(t time.Time) string {
 	t = t.Local()
@@ -145,9 +176,13 @@ func (s *Store) Load(path string) (*Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	var fallback time.Time
-	if fi, err := os.Stat(path); err == nil {
-		fallback = fi.ModTime()
+	// Without a date: line, use the date in the file name, then the
+	// file's modification time.
+	fallback, ok := DateFromName(filepath.Base(path))
+	if !ok {
+		if fi, err := os.Stat(path); err == nil {
+			fallback = fi.ModTime()
+		}
 	}
 	e, err := Parse(string(data), fallback)
 	if err != nil {

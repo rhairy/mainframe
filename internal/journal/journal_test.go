@@ -149,3 +149,38 @@ func TestTidy(t *testing.T) {
 		t.Fatalf("second tidy should do nothing: %v", again)
 	}
 }
+
+func TestDateFromName(t *testing.T) {
+	cases := map[string]time.Time{
+		"2026-11-28.md":          time.Date(2026, 11, 28, 0, 0, 0, 0, time.Local),
+		"2026-11-28-2145.md":     time.Date(2026, 11, 28, 21, 45, 0, 0, time.Local),
+		"2026-11-28-214501.md":   time.Date(2026, 11, 28, 21, 45, 1, 0, time.Local),
+		"2026-11-28-214501-2.md": time.Date(2026, 11, 28, 21, 45, 1, 0, time.Local),
+		"2026-11-28-notes.md":    time.Date(2026, 11, 28, 0, 0, 0, 0, time.Local),
+	}
+	for name, want := range cases {
+		got, ok := DateFromName(name)
+		if !ok || !got.Equal(want) {
+			t.Errorf("%s: got %v %v, want %v", name, got, ok, want)
+		}
+	}
+	if _, ok := DateFromName("notes.md"); ok {
+		t.Error("notes.md has no date")
+	}
+}
+
+func TestTidyUsesFileNameWhenNoDateLine(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := NewStore(dir)
+	p := filepath.Join(dir, "2025-03-14.md")
+	if err := os.WriteFile(p, []byte("## Mood\n\nok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A modification time in a different month must not win over the name.
+	mtime := time.Date(2026, 11, 28, 12, 0, 0, 0, time.Local)
+	os.Chtimes(p, mtime, mtime)
+	moves, errs := s.Tidy(true)
+	if len(errs) > 0 || len(moves) != 1 || !exists(filepath.Join(dir, "2025", "03", "2025-03-14.md")) {
+		t.Fatalf("expected move to 2025/03: %v %v", moves, errs)
+	}
+}
