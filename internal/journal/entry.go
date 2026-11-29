@@ -159,30 +159,15 @@ func (e *Entry) HasTime() bool {
 	return !e.dateOnly
 }
 
-// Summary is a one-line preview: the written summary if there is one, then
-// the mood, otherwise the first line of text in the entry.
+// NoSummary is shown for entries without a written summary.
+const NoSummary = "n/a"
+
+// Summary is the entry's written summary, or NoSummary if it has none.
 func (e *Entry) Summary() string {
 	if s := strings.TrimSpace(e.SummaryText); s != "" {
 		return s
 	}
-	if m := firstLine(e.Mood); m != "" {
-		return m
-	}
-	for _, b := range e.Blocks() {
-		if l := firstLine(b.Text); l != "" {
-			return l
-		}
-	}
-	return ""
-}
-
-func firstLine(s string) string {
-	for _, l := range strings.Split(s, "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			return l
-		}
-	}
-	return ""
+	return NoSummary
 }
 
 // Text returns all of the entry's text, for searching.

@@ -304,7 +304,7 @@ func TestPreMainframeLayout(t *testing.T) {
 	if !strings.Contains(e.OnMind, "Weekend plans") || !strings.Contains(e.Grateful, "Rainy weather") {
 		t.Fatalf("aliased sections not read: on mind %q, grateful %q", e.OnMind, e.Grateful)
 	}
-	if e.Summary() != "Long paragraph about the day. Read a chapter, went for a run." {
+	if e.Summary() != NoSummary {
 		t.Fatalf("summary: %q", e.Summary())
 	}
 	blocks := e.Blocks()

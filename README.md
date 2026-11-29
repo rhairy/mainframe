@@ -34,7 +34,7 @@ Set `MAINFRAME_CONFIG` to use a different config file.
 
 Each entry also has a one-line **summary** and **tags**, typed on the write
 screen just under the ratings (tags are comma separated). The summary is what
-the index shows for the entry.
+the index shows for the entry; entries without one show "n/a".
 
 Entries written before mainframe are read too: free text above the first
 `##` section appears as Notes, `mood:` ratings count as happiness, and
