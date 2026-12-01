@@ -20,12 +20,16 @@ import (
 //	since:2026-11-01    on or after a date; also 7d, 4w, 3m, 1y ago
 //	until:2026-11-30    on or before a date (same formats)
 //	on:2026-11-28       a single day
+//	type:album          album reviews only (type:journal for journal entries)
+//	rating:>=4  r:5     album review rating; operators as above
 type Query struct {
+	Kinds     []Kind
 	Words     []string
 	MoodWords []string
 	Tags      []string
 	Happiness []ratingCond
 	Energy    []ratingCond
+	Rating    []ratingCond
 	Since     time.Time
 	Until     time.Time // exclusive upper bound
 }
@@ -56,7 +60,7 @@ func (c ratingCond) match(v int) bool {
 // Empty reports whether the query has no conditions.
 func (q Query) Empty() bool {
 	return len(q.Words) == 0 && len(q.MoodWords) == 0 && len(q.Tags) == 0 && len(q.Happiness) == 0 &&
-		len(q.Energy) == 0 && q.Since.IsZero() && q.Until.IsZero()
+		len(q.Energy) == 0 && len(q.Rating) == 0 && len(q.Kinds) == 0 && q.Since.IsZero() && q.Until.IsZero()
 }
 
 // ParseQuery parses a query string. now is used for relative dates.
@@ -82,6 +86,19 @@ func ParseQuery(s string, now time.Time) (Query, error) {
 			var c ratingCond
 			c, err = parseRatingCond(val)
 			q.Energy = append(q.Energy, c)
+		case "r", "rating":
+			var c ratingCond
+			c, err = parseRatingCond(val)
+			q.Rating = append(q.Rating, c)
+		case "type", "is", "kind":
+			switch strings.ToLower(val) {
+			case "album", "albums", "review", "reviews", "music":
+				q.Kinds = append(q.Kinds, KindAlbum)
+			case "journal", "entry", "entries", "day":
+				q.Kinds = append(q.Kinds, KindJournal)
+			default:
+				err = fmt.Errorf("type is album or journal")
+			}
 		case "mood":
 			q.MoodWords = append(q.MoodWords, strings.ToLower(val))
 		case "tag", "tags":
@@ -193,6 +210,16 @@ func (q Query) Match(e *Entry) bool {
 	}
 	for _, c := range q.Energy {
 		if !c.match(e.Energy) {
+			return false
+		}
+	}
+	for _, c := range q.Rating {
+		if !c.match(e.Rating) {
+			return false
+		}
+	}
+	for _, k := range q.Kinds {
+		if e.Kind != k {
 			return false
 		}
 	}

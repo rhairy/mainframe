@@ -20,14 +20,77 @@ const (
 	formCancel
 )
 
-// Fields are the two ratings, the summary and tags lines, then the text boxes.
+// lineKind is the kind of a one-line field at the top of the form.
+type lineKind int
+
 const (
-	fieldHappiness = iota
-	fieldEnergy
-	fieldSummary
-	fieldTags
-	fieldMood // first text box
+	lineRating lineKind = iota // 1-5 rating bar
+	lineText                   // one line of text
+	lineYesNo                  // yes / no toggle
 )
+
+// formLine is one field above the text boxes: a rating, a line of text,
+// or a yes/no answer. get and set copy its value to and from the entry.
+type formLine struct {
+	name        string
+	kind        lineKind
+	placeholder string
+	n           int    // rating value
+	yn          string // yes/no value: "yes", "no" or ""
+	input       textinput.Model
+
+	getN func(*journal.Entry) int
+	setN func(*journal.Entry, int)
+	getS func(*journal.Entry) string
+	setS func(*journal.Entry, string)
+	norm func(string) string // compares text values when checking for changes
+}
+
+func ratingLine(name string, p func(*journal.Entry) *int) formLine {
+	return formLine{name: name, kind: lineRating,
+		getN: func(e *journal.Entry) int { return *p(e) },
+		setN: func(e *journal.Entry, n int) { *p(e) = n }}
+}
+
+func textLine(name, placeholder string, p func(*journal.Entry) *string) formLine {
+	return formLine{name: name, kind: lineText, placeholder: placeholder,
+		getS: func(e *journal.Entry) string { return *p(e) },
+		setS: func(e *journal.Entry, v string) { *p(e) = strings.TrimSpace(v) }}
+}
+
+func summaryLine(placeholder string) formLine {
+	return textLine("SUMMARY", placeholder, func(e *journal.Entry) *string { return &e.SummaryText })
+}
+
+func tagsLine() formLine {
+	return formLine{name: "TAGS", kind: lineText, placeholder: "comma, separated, tags",
+		getS: func(e *journal.Entry) string { return strings.Join(e.Tags, ", ") },
+		setS: func(e *journal.Entry, v string) { e.Tags = journal.ParseTags(v) },
+		norm: func(v string) string { return strings.Join(journal.ParseTags(v), ",") }}
+}
+
+// linesFor lists the one-line fields of an entry's template, in order.
+func linesFor(e *journal.Entry) []formLine {
+	if e.Kind == journal.KindAlbum {
+		return []formLine{
+			textLine("ALBUM", "Album title", func(e *journal.Entry) *string { return &e.Album }),
+			textLine("ARTIST", "Who made it", func(e *journal.Entry) *string { return &e.Artist }),
+			ratingLine("RATING", func(e *journal.Entry) *int { return &e.Rating }),
+			textLine("STANDOUT", "The track that stood out", func(e *journal.Entry) *string { return &e.Standout }),
+			{name: "LISTEN AGAIN", kind: lineYesNo,
+				getS: func(e *journal.Entry) string { return e.ListenAgain },
+				setS: func(e *journal.Entry, v string) { e.ListenAgain = v }},
+			summaryLine("One line on the album"),
+			tagsLine(),
+		}
+	}
+	return []formLine{
+		ratingLine("HAPPINESS", func(e *journal.Entry) *int { return &e.Happiness }),
+		ratingLine("ENERGY", func(e *journal.Entry) *int { return &e.Energy }),
+		summaryLine("One sentence about today"),
+		tagsLine(),
+	}
+}
 
 // textField is one text box: a prompt, or the free-form notes some older
 // entries have before their first section.
@@ -41,21 +104,20 @@ func textFieldsFor(e *journal.Entry) []textField {
 	if e.Notes != "" {
 		out = append(out, textField{"Notes", "", func(e *journal.Entry) *string { return &e.Notes }})
 	}
-	for i, s := range journal.Sections {
+	for i, s := range e.Sections() {
 		out = append(out, textField{e.HeadingFor(i), s.Placeholder, s.Field})
 	}
 	return out
 }
 
-// form edits one entry: two ratings and the written sections.
+// form edits one entry: the one-line fields, then the written sections.
 type form struct {
 	entry         *journal.Entry
 	isNew         bool
 	styles        Styles
-	focus         int
-	ratings       [2]int
-	summary       textinput.Model
-	tags          textinput.Model
+	focus         int // index into lines, then into areas
+	lines         []formLine
+	labelWidth    int
 	fields        []textField
 	areas         []textarea.Model
 	width, height int
@@ -66,19 +128,26 @@ type form struct {
 }
 
 func newForm(e *journal.Entry, isNew bool, st Styles) *form {
-	f := &form{entry: e, isNew: isNew, styles: st, ratings: [2]int{e.Happiness, e.Energy}}
-	newLine := func(value, placeholder string) textinput.Model {
-		ti := textinput.New()
-		ti.Prompt = ""
-		ti.Placeholder = placeholder
-		ti.PlaceholderStyle = st.Muted
-		ti.TextStyle = st.Text
-		ti.Cursor.Style = st.Focused
-		ti.SetValue(value)
-		return ti
+	f := &form{entry: e, isNew: isNew, styles: st, lines: linesFor(e), labelWidth: 10}
+	for i := range f.lines {
+		l := &f.lines[i]
+		f.labelWidth = max(f.labelWidth, len(l.name)+1)
+		switch l.kind {
+		case lineRating:
+			l.n = l.getN(e)
+		case lineYesNo:
+			l.yn = l.getS(e)
+		case lineText:
+			ti := textinput.New()
+			ti.Prompt = ""
+			ti.Placeholder = l.placeholder
+			ti.PlaceholderStyle = st.Muted
+			ti.TextStyle = st.Text
+			ti.Cursor.Style = st.Focused
+			ti.SetValue(l.getS(e))
+			l.input = ti
+		}
 	}
-	f.summary = newLine(e.SummaryText, "One sentence about today")
-	f.tags = newLine(strings.Join(e.Tags, ", "), "comma, separated, tags")
 	f.fields = textFieldsFor(e)
 	for _, fld := range f.fields {
 		ta := textarea.New()
@@ -91,11 +160,19 @@ func newForm(e *journal.Entry, isNew bool, st Styles) *form {
 		ta.Blur()
 		f.areas = append(f.areas, ta)
 	}
-	f.setFocus(fieldHappiness)
+	f.setFocus(0)
 	return f
 }
 
-func (f *form) fieldCount() int { return fieldMood + len(f.areas) }
+func (f *form) fieldCount() int { return len(f.lines) + len(f.areas) }
+
+// focusedLine is the one-line field with focus, or nil when a text box has it.
+func (f *form) focusedLine() *formLine {
+	if f.focus < len(f.lines) {
+		return &f.lines[f.focus]
+	}
+	return nil
+}
 
 func styleTextarea(ta *textarea.Model, st Styles) {
 	focused := textarea.Style{
@@ -124,20 +201,20 @@ func (f *form) resize(w, h int) {
 // to a single line.
 func (f *form) layout() {
 	n := len(f.areas)
-	// Title + blank + two ratings + summary + tags, then a blank line and
-	// label per section.
-	room := f.height - 6 - 2*n
-	each := room / n
+	// Title + blank + one row per line field, then a blank line and label
+	// per section.
+	room := f.height - 2 - len(f.lines) - 2*n
+	each := room / max(1, n)
 	f.compact = each < 3
 	if f.compact {
-		// Drop the spacer lines: title, ratings, summary, tags, then a label
-		// per section.
-		room = f.height - 5 - n
-		each = room / n
+		// Drop the spacer lines: title, line fields, then a label per section.
+		room = f.height - 1 - len(f.lines) - n
+		each = room / max(1, n)
 	}
-	focused := f.focus - fieldMood
-	f.summary.Width = max(10, f.width-12)
-	f.tags.Width = max(10, f.width-12)
+	focused := f.focus - len(f.lines)
+	for i := range f.lines {
+		f.lines[i].input.Width = max(10, f.width-f.labelWidth-2)
+	}
 	for i := range f.areas {
 		f.areas[i].SetWidth(max(20, f.width-2))
 		h := max(1, each)
@@ -153,16 +230,18 @@ func (f *form) layout() {
 
 func (f *form) setFocus(i int) {
 	f.focus = (i + f.fieldCount()) % f.fieldCount()
-	f.summary.Blur()
-	f.tags.Blur()
-	switch f.focus {
-	case fieldSummary:
-		f.summary.Focus()
-	case fieldTags:
-		f.tags.Focus()
+	for j := range f.lines {
+		if f.lines[j].kind != lineText {
+			continue
+		}
+		if j == f.focus {
+			f.lines[j].input.Focus()
+		} else {
+			f.lines[j].input.Blur()
+		}
 	}
 	for j := range f.areas {
-		if j == f.focus-fieldMood {
+		if j == f.focus-len(f.lines) {
 			f.areas[j].Focus()
 		} else {
 			f.areas[j].Blur()
@@ -175,10 +254,25 @@ func (f *form) setFocus(i int) {
 
 func (f *form) dirty() bool {
 	e := f.entry
-	if f.ratings != [2]int{e.Happiness, e.Energy} ||
-		strings.TrimSpace(f.summary.Value()) != strings.TrimSpace(e.SummaryText) ||
-		strings.Join(journal.ParseTags(f.tags.Value()), ",") != strings.Join(e.Tags, ",") {
-		return true
+	for _, l := range f.lines {
+		switch l.kind {
+		case lineRating:
+			if l.n != l.getN(e) {
+				return true
+			}
+		case lineYesNo:
+			if l.yn != l.getS(e) {
+				return true
+			}
+		case lineText:
+			norm := l.norm
+			if norm == nil {
+				norm = strings.TrimSpace
+			}
+			if norm(l.input.Value()) != norm(l.getS(e)) {
+				return true
+			}
+		}
 	}
 	for i, fld := range f.fields {
 		if f.areas[i].Value() != *fld.field(e) {
@@ -191,9 +285,16 @@ func (f *form) dirty() bool {
 // apply copies the form's values into the entry and returns it.
 func (f *form) apply() *journal.Entry {
 	e := f.entry
-	e.Happiness, e.Energy = f.ratings[0], f.ratings[1]
-	e.SummaryText = strings.TrimSpace(f.summary.Value())
-	e.Tags = journal.ParseTags(f.tags.Value())
+	for _, l := range f.lines {
+		switch l.kind {
+		case lineRating:
+			l.setN(e, l.n)
+		case lineYesNo:
+			l.setS(e, l.yn)
+		case lineText:
+			l.setS(e, l.input.Value())
+		}
+	}
 	for i, fld := range f.fields {
 		*fld.field(e) = strings.TrimSpace(f.areas[i].Value())
 	}
@@ -211,9 +312,11 @@ func (f *form) update(msg tea.Msg) (formResult, tea.Cmd) {
 		}
 		return formContinue, nil
 	}
-	// Fast typing can arrive as several runes in one message. Ratings act on
-	// single keys, so split them up while a rating field has focus.
-	if isKey && k.Type == tea.KeyRunes && len(k.Runes) > 1 && f.focus < fieldSummary {
+	line := f.focusedLine()
+	choice := line != nil && line.kind != lineText // rating or yes/no
+	// Fast typing can arrive as several runes in one message. Ratings and
+	// yes/no act on single keys, so split them up while one has focus.
+	if isKey && k.Type == tea.KeyRunes && len(k.Runes) > 1 && choice {
 		var cmds []tea.Cmd
 		for _, r := range k.Runes {
 			res, cmd := f.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}, Alt: k.Alt})
@@ -241,36 +344,36 @@ func (f *form) update(msg tea.Msg) (formResult, tea.Cmd) {
 			f.setFocus(f.focus - 1)
 			return formContinue, nil
 		}
-		if f.focus < fieldSummary {
-			f.updateRating(k)
+		if line != nil {
+			switch {
+			case line.kind == lineRating:
+				f.updateRating(line, k)
+				return formContinue, nil
+			case line.kind == lineYesNo:
+				f.updateYesNo(line, k)
+				return formContinue, nil
+			case k.String() == "enter":
+				f.setFocus(f.focus + 1)
+				return formContinue, nil
+			}
+		}
+	}
+	if line != nil {
+		if line.kind != lineText {
 			return formContinue, nil
 		}
-		if f.focus < fieldMood && k.String() == "enter" {
-			f.setFocus(f.focus + 1)
-			return formContinue, nil
-		}
-	}
-	if f.focus == fieldSummary {
 		var cmd tea.Cmd
-		f.summary, cmd = f.summary.Update(msg)
+		line.input, cmd = line.input.Update(msg)
 		return formContinue, cmd
 	}
-	if f.focus == fieldTags {
-		var cmd tea.Cmd
-		f.tags, cmd = f.tags.Update(msg)
-		return formContinue, cmd
-	}
-	if f.focus >= fieldMood {
-		var cmd tea.Cmd
-		i := f.focus - fieldMood
-		f.areas[i], cmd = f.areas[i].Update(msg)
-		return formContinue, cmd
-	}
-	return formContinue, nil
+	var cmd tea.Cmd
+	i := f.focus - len(f.lines)
+	f.areas[i], cmd = f.areas[i].Update(msg)
+	return formContinue, cmd
 }
 
-func (f *form) updateRating(k tea.KeyMsg) {
-	r := &f.ratings[f.focus]
+func (f *form) updateRating(l *formLine, k tea.KeyMsg) {
+	r := &l.n
 	switch s := k.String(); s {
 	case "1", "2", "3", "4", "5":
 		*r = int(s[0] - '0')
@@ -286,41 +389,67 @@ func (f *form) updateRating(k tea.KeyMsg) {
 	}
 }
 
+func (f *form) updateYesNo(l *formLine, k tea.KeyMsg) {
+	switch k.String() {
+	case "y", "Y":
+		l.yn = "yes"
+		f.setFocus(f.focus + 1)
+	case "n", "N":
+		l.yn = "no"
+		f.setFocus(f.focus + 1)
+	case "left", "right", "h", "l", " ", "up", "down":
+		if l.yn == "yes" {
+			l.yn = "no"
+		} else {
+			l.yn = "yes"
+		}
+	case "0", "backspace", "delete":
+		l.yn = ""
+	case "enter":
+		f.setFocus(f.focus + 1)
+	}
+}
+
 func (f *form) view() string {
 	st := f.styles
 	var b strings.Builder
 	verb := "EDITING"
+	title := strings.ToUpper(f.entry.Title())
 	if f.isNew {
 		verb = "NEW ENTRY"
+		if f.entry.Kind == journal.KindAlbum {
+			verb = "NEW ALBUM REVIEW"
+			title = strings.ToUpper(f.entry.Date.Format("Monday, January 2, 2006"))
+		}
 	}
 	gap := "\n"
 	if f.compact {
 		gap = ""
 	}
-	b.WriteString(st.Title.Render(fmt.Sprintf("%s · %s", verb, strings.ToUpper(f.entry.Title()))) + "\n" + gap)
+	b.WriteString(st.Title.Render(fmt.Sprintf("%s · %s", verb, title)) + "\n" + gap)
 
-	for i, name := range []string{"HAPPINESS", "ENERGY"} {
-		label := st.Label.Render(fmt.Sprintf("%-10s", name))
+	for i, l := range f.lines {
+		name := fmt.Sprintf("%-*s", f.labelWidth, l.name)
+		label := st.Label.Render(name)
 		if f.focus == i {
-			label = st.Focused.Render(fmt.Sprintf("%-10s", name))
+			label = st.Focused.Render(name)
 		}
-		b.WriteString(label + " " + f.ratingBar(f.ratings[i], f.focus == i) + "\n")
-	}
-	for i, line := range []struct {
-		name string
-		in   textinput.Model
-	}{{"SUMMARY", f.summary}, {"TAGS", f.tags}} {
-		label := st.Label.Render(fmt.Sprintf("%-10s", line.name))
-		if f.focus == fieldSummary+i {
-			label = st.Focused.Render(fmt.Sprintf("%-10s", line.name))
+		var value string
+		switch l.kind {
+		case lineRating:
+			value = f.ratingBar(l.n, f.focus == i)
+		case lineYesNo:
+			value = f.yesNo(l.yn, f.focus == i)
+		case lineText:
+			value = l.input.View()
 		}
-		b.WriteString(label + " " + line.in.View() + "\n")
+		b.WriteString(label + " " + value + "\n")
 	}
 
 	for i := range f.areas {
 		name := strings.ToUpper(f.fields[i].label)
 		label := st.Label.Render(name)
-		if f.focus == fieldMood+i {
+		if f.focus == len(f.lines)+i {
 			label = st.Focused.Render("▶ " + name)
 		}
 		b.WriteString(gap + label + "\n")
@@ -331,16 +460,41 @@ func (f *form) view() string {
 
 // help is the key hint line, or a prompt/error when one is pending.
 func (f *form) help() string {
+	l := f.focusedLine()
 	switch {
 	case f.confirmDiscard:
 		return "DISCARD CHANGES? y to discard · any other key keeps editing"
 	case f.err != "":
 		return "ERROR: " + f.err
-	case f.focus < fieldSummary:
+	case l != nil && l.kind == lineRating:
 		return "1-5 or ←/→ rate · 0 clear · tab next · ctrl+s save · esc cancel"
+	case l != nil && l.kind == lineYesNo:
+		return "y/n or ←/→ choose · 0 clear · tab next · ctrl+s save · esc cancel"
 	default:
 		return "tab next · shift+tab back · ctrl+s save · esc cancel"
 	}
+}
+
+// yesNo draws a yes/no choice with the chosen answer lit.
+func (f *form) yesNo(v string, focused bool) string {
+	st := f.styles
+	var parts []string
+	for _, opt := range []string{"yes", "no"} {
+		cell := " " + strings.ToUpper(opt) + " "
+		switch {
+		case v == opt && focused:
+			parts = append(parts, st.Selected.Render(cell))
+		case v == opt:
+			parts = append(parts, st.Focused.Render(cell))
+		default:
+			parts = append(parts, st.Muted.Render(cell))
+		}
+	}
+	out := strings.Join(parts, " ")
+	if v == "" {
+		out += st.Muted.Render("  NOT ANSWERED")
+	}
+	return out
 }
 
 func (f *form) ratingBar(n int, focused bool) string {

@@ -33,6 +33,7 @@ type Options struct {
 	Config     config.Config
 	Configured bool // false means ask for the journal folder first
 	StartNew   bool // jump straight to writing an entry
+	StartAlbum bool // jump straight to writing an album review
 	NoEffects  bool // skip timed effects (boot, typewriter); used by tests
 	Now        func() time.Time
 }
@@ -44,6 +45,7 @@ type Model struct {
 	styles    Styles
 	now       func() time.Time
 	start     bool // StartNew, consumed after setup
+	album     bool // StartAlbum, consumed after setup
 	noEffects bool
 
 	screen        screen
@@ -92,6 +94,7 @@ func New(opts Options) (*Model, error) {
 		styles:    NewStyles(opts.Config.Theme, opts.Config.LoFi),
 		now:       opts.Now,
 		start:     opts.StartNew,
+		album:     opts.StartAlbum,
 		noEffects: opts.NoEffects,
 		width:     80,
 		height:    24,
@@ -141,7 +144,11 @@ func (m *Model) afterStartup() {
 		m.status = fmt.Sprintf("%s outside year/month folders · run `mainframe tidy` to move them",
 			plural(len(plan), "entry", "entries"))
 	}
-	if m.start {
+	switch {
+	case m.album:
+		m.album, m.start = false, false
+		m.openForm(journal.NewAlbumReview(m.now()), true)
+	case m.start:
 		m.start = false
 		m.beginNew()
 	}
@@ -445,7 +452,7 @@ func (m *Model) updateBrowse(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.searchInput.Prompt == "" {
 			m.searchInput = m.newTextInput("")
 			m.searchInput.Prompt = "/ "
-			m.searchInput.Placeholder = "words, #tag, mood:tired, h:>=4, e:<3, since:2w, on:2026-11-28"
+			m.searchInput.Placeholder = "words, #tag, mood:tired, h:>=4, e:<3, type:album, r:>=4, since:2w"
 			m.searchInput.PlaceholderStyle = m.styles.Muted
 		}
 		m.searching = true
@@ -475,6 +482,8 @@ func (m *Model) updateBrowse(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cursor = max(0, min(len(m.entries)-1, m.cursor+m.listHeight()))
 	case "n":
 		m.beginNew()
+	case "a":
+		m.openForm(journal.NewAlbumReview(m.now()), true)
 	case "s":
 		m.settingsCursor = 0
 		m.screen = scrSettings

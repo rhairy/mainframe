@@ -67,11 +67,12 @@ func (s *Store) FolderFor(t time.Time) string {
 
 // Save writes the entry. A new entry goes in its year/month folder
 // (2026/11/2026-11-28.md); if that name is taken, the time is added
-// (2026-11-28-2145.md). An entry that already has a Path is overwritten
-// in place.
+// (2026-11-28-2145.md). Album reviews are named after the album
+// (2026-11-28-album-night-shift.md). An entry that already has a Path is
+// overwritten in place.
 func (s *Store) Save(e *Entry) error {
 	if e.Path == "" {
-		p, err := s.newPath(e.Date)
+		p, err := s.newPath(e.Date, e.slug())
 		if err != nil {
 			return err
 		}
@@ -88,21 +89,63 @@ func (s *Store) Save(e *Entry) error {
 	return nil
 }
 
-func (s *Store) newPath(t time.Time) (string, error) {
+func (s *Store) newPath(t time.Time, slug string) (string, error) {
 	dir := s.FolderFor(t)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("create folder: %w", err)
 	}
 	t = t.Local()
-	return freeName(dir, t, func(name string) bool {
+	return freeName(dir, t, slug, func(name string) bool {
 		// Also avoid names used by older entries still in the top folder,
 		// so tidying them later never collides.
 		return exists(filepath.Join(dir, name)) || exists(filepath.Join(s.Dir, name))
 	})
 }
 
-// freeName picks the first unused file name for an entry dated t.
-func freeName(dir string, t time.Time, taken func(string) bool) (string, error) {
+// slug is the part of a new file name after the date: "album-" and the
+// album title for an album review, empty for a journal entry.
+func (e *Entry) slug() string {
+	if e.Kind != KindAlbum {
+		return ""
+	}
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(e.Album) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+			dash = false
+		case b.Len() > 0 && !dash:
+			b.WriteByte('-')
+			dash = true
+		}
+		if b.Len() >= 40 {
+			break
+		}
+	}
+	name := strings.Trim(b.String(), "-")
+	if name == "" {
+		name = "untitled"
+	}
+	return "album-" + name
+}
+
+// freeName picks the first unused file name for an entry dated t. With a
+// slug the names are date-slug.md, date-slug-2.md and so on.
+func freeName(dir string, t time.Time, slug string, taken func(string) bool) (string, error) {
+	if slug != "" {
+		base := t.Format("2006-01-02") + "-" + slug
+		for i := 1; i < 1000; i++ {
+			name := base + ".md"
+			if i > 1 {
+				name = fmt.Sprintf("%s-%d.md", base, i)
+			}
+			if !taken(name) {
+				return filepath.Join(dir, name), nil
+			}
+		}
+		return "", fmt.Errorf("no free file name for %s.md", base)
+	}
 	candidates := []string{
 		t.Format("2006-01-02") + ".md",
 		t.Format("2006-01-02-1504") + ".md",
@@ -145,7 +188,7 @@ func (s *Store) Tidy(apply bool) ([]Move, []error) {
 		to := filepath.Join(dir, filepath.Base(e.Path))
 		if exists(to) || planned[to] {
 			var err error
-			to, err = freeName(dir, e.Date.Local(), func(name string) bool {
+			to, err = freeName(dir, e.Date.Local(), e.slug(), func(name string) bool {
 				p := filepath.Join(dir, name)
 				return exists(p) || planned[p]
 			})
@@ -234,15 +277,15 @@ func (s *Store) List() ([]*Entry, []error) {
 	return entries, errs
 }
 
-// EntriesOn returns the entries dated on the same local calendar day as t,
-// oldest first.
+// EntriesOn returns the journal entries dated on the same local calendar
+// day as t, oldest first. Album reviews aren't included.
 func (s *Store) EntriesOn(t time.Time) []*Entry {
 	all, _ := s.List()
 	y, m, d := t.Local().Date()
 	var out []*Entry
 	for i := len(all) - 1; i >= 0; i-- {
 		ey, em, ed := all[i].Date.Local().Date()
-		if ey == y && em == m && ed == d {
+		if ey == y && em == m && ed == d && all[i].Kind == KindJournal {
 			out = append(out, all[i])
 		}
 	}

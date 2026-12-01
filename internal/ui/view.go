@@ -50,7 +50,7 @@ func (m *Model) View() string {
 	default:
 		section = "INDEX"
 		body = m.viewBrowse()
-		help = "↑/↓ move · enter read · e edit · o editor · n new · / search · s settings · q quit"
+		help = "↑/↓ move · enter read · e edit · o editor · n new · a album · / search · s settings · q quit"
 		if m.searching {
 			help = "type to filter · enter keep filter · esc clear"
 		} else if !m.query.Empty() {
@@ -175,9 +175,8 @@ func (m *Model) viewBrowse() string {
 	end := min(len(m.entries), m.offset+h)
 	for i := m.offset; i < end; i++ {
 		e := m.entries[i]
-		row := fmt.Sprintf("%s  %-9s  %s %s   %s",
-			strings.ToUpper(e.Date.Format("Mon Jan 02 2006")), clock(e),
-			rating("H", e.Happiness), rating("E", e.Energy), e.Summary())
+		row := fmt.Sprintf("%s  %-9s  %s   %s",
+			strings.ToUpper(e.Date.Format("Mon Jan 02 2006")), clock(e), ratingCell(e), indexSummary(e))
 		b.WriteString(m.row(row, i == m.cursor) + "\n")
 	}
 	if end < len(m.entries) {
@@ -253,6 +252,9 @@ func (m *Model) renderEntry(e *journal.Entry, budget int) string {
 	if r := e.Ratings(); r != "" {
 		b.WriteString(st.Status.Render(strings.ToUpper(r)) + "\n")
 	}
+	if e.Kind == journal.KindAlbum && e.Standout != "" {
+		b.WriteString(st.Muted.Render("STANDOUT TRACK ") + st.Text.Render(e.Standout) + "\n")
+	}
 	if len(e.Tags) > 0 {
 		b.WriteString(st.Muted.Render("TAGS ") + st.Text.Render("#"+strings.Join(e.Tags, "  #")) + "\n")
 	}
@@ -294,6 +296,31 @@ func clock(e *journal.Entry) string {
 		return "—"
 	}
 	return e.Date.Format("3:04 PM")
+}
+
+// ratingCell is the five-column RATING cell on the index: "H4 E3" for a
+// journal entry, "LP 4 " for an album review.
+func ratingCell(e *journal.Entry) string {
+	if e.Kind == journal.KindAlbum {
+		if e.Rating == 0 {
+			return "LP - "
+		}
+		return fmt.Sprintf("LP %d ", e.Rating)
+	}
+	return rating("H", e.Happiness) + " " + rating("E", e.Energy)
+}
+
+// indexSummary is the SUMMARY cell: the summary, led by the album's name
+// for an album review (the artist is left out so the summary fits).
+func indexSummary(e *journal.Entry) string {
+	if e.Kind == journal.KindAlbum {
+		album := strings.TrimSpace(e.Album)
+		if album == "" {
+			album = journal.UntitledAlbum
+		}
+		return album + " · " + e.Summary()
+	}
+	return e.Summary()
 }
 
 func rating(prefix string, n int) string {

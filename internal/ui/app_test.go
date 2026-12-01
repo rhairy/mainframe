@@ -249,3 +249,75 @@ func TestSearchFiltersIndex(t *testing.T) {
 		t.Fatal("esc should clear the filter")
 	}
 }
+
+func TestWriteAlbumReview(t *testing.T) {
+	m, dir := newTestModel(t, false)
+	if err := m.store.Save(&journal.Entry{Date: fixedNow.Add(-time.Hour), SummaryText: "Quiet morning"}); err != nil {
+		t.Fatal(err)
+	}
+	m.reload()
+
+	// a opens the album form straight away, even with a journal entry today.
+	keys(m, "a")
+	if m.screen != scrForm || !m.form.isNew || m.form.entry.Kind != journal.KindAlbum {
+		t.Fatalf("expected a new album review form, got screen %d", m.screen)
+	}
+	if !strings.Contains(m.View(), "NEW ALBUM REVIEW") || !strings.Contains(m.View(), "LISTEN AGAIN") {
+		t.Fatalf("album form not shown:\n%s", m.View())
+	}
+	keys(m, "Night Shift", "enter", "The Furnace Hands", "enter", "4", "Coolant", "enter")
+	if !strings.Contains(m.form.help(), "y/n") {
+		t.Fatalf("listen-again help: %s", m.form.help())
+	}
+	keys(m, "y", "Heavy and warm", "enter", "rock", "enter", "Side two carries it.", "ctrl+s")
+	if m.screen != scrBrowse {
+		t.Fatalf("expected browse after save, got %d (%s)", m.screen, m.form.err)
+	}
+	p := filepath.Join(dir, "2026", "11", "2026-11-28-album-night-shift.md")
+	e, err := m.store.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Kind != journal.KindAlbum || e.Album != "Night Shift" || e.Artist != "The Furnace Hands" || e.Rating != 4 ||
+		e.Standout != "Coolant" || e.ListenAgain != "yes" || e.SummaryText != "Heavy and warm" ||
+		strings.Join(e.Tags, ",") != "rock" || e.Thoughts != "Side two carries it." {
+		t.Fatalf("unexpected review: %+v", e)
+	}
+
+	// The index shows the album and its summary, next to journal entries.
+	view := m.View()
+	if !strings.Contains(view, "LP 4") || !strings.Contains(view, "Night Shift · Heavy and warm") ||
+		!strings.Contains(view, "Quiet morning") {
+		t.Fatalf("index should list the review and its summary:\n%s", view)
+	}
+
+	// Reading it shows the review's fields.
+	m.selectPath(p)
+	keys(m, "enter")
+	view = m.View()
+	for _, want := range []string{"NIGHT SHIFT BY THE FURNACE HANDS", "RATING: 4/5 · LISTEN AGAIN: YES", "STANDOUT TRACK", "Coolant", "Heavy and warm", "THOUGHTS"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("read view missing %q:\n%s", want, view)
+		}
+	}
+
+	// Editing toggles the answer and keeps the file.
+	keys(m, "e")
+	if m.form.isNew || m.form.entry.Kind != journal.KindAlbum {
+		t.Fatal("expected to edit the review")
+	}
+	keys(m, "tab", "tab", "tab", "tab", "n", "ctrl+s")
+	e, _ = m.store.Load(p)
+	if e.ListenAgain != "no" || e.Rating != 4 {
+		t.Fatalf("edit not saved: %+v", e)
+	}
+	if files, _ := filepath.Glob(filepath.Join(dir, "*", "*", "*.md")); len(files) != 2 {
+		t.Fatalf("expected 2 files, got %v", files)
+	}
+
+	// n still offers today's journal entry, not the review.
+	keys(m, "n")
+	if m.screen != scrChoose || len(m.today) != 1 || m.today[0].Kind != journal.KindJournal {
+		t.Fatalf("expected today's journal entry to be offered, got %d %v", m.screen, m.today)
+	}
+}

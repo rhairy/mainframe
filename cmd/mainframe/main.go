@@ -22,6 +22,7 @@ const usage = `mainframe - terminal journal
 Usage:
   mainframe                browse, read and edit entries
   mainframe new            write a new entry
+  mainframe album          write an album review (also: mainframe new album)
   mainframe list           list entries, newest first
   mainframe search QUERY   list entries matching QUERY (--files prints paths only)
   mainframe folder [path]  show or change the journal folder
@@ -35,6 +36,8 @@ Search queries combine terms with AND:
   tag:guitar  #guitar      entries with that tag
   h:>=4  happiness:2       happiness rating (= < <= > >=)
   e:<3   energy:5          energy rating
+  type:album  type:journal album reviews or journal entries only
+  r:>=4  rating:5          album review rating
   since:2026-11-01  until:2026-11-30  on:2026-11-28
   since:7d  since:2w  since:3m  since:1y  since:yesterday
 `
@@ -69,12 +72,16 @@ func run(args []string, out io.Writer) error {
 		}
 		fmt.Fprintln(out, cfg.JournalDir)
 		return nil
-	case "", "browse", "new":
+	case "", "browse", "new", "album":
+		album := cmd == "album" || (cmd == "new" && len(args) > 1 && args[1] == "album")
+		if cmd == "new" && len(args) > 1 && !album && args[1] != "journal" {
+			return fmt.Errorf("unknown template %q: use `mainframe new` or `mainframe new album`", args[1])
+		}
 		cfg, ok, err := config.Load()
 		if err != nil {
 			return err
 		}
-		m, err := ui.New(ui.Options{Config: cfg, Configured: ok, StartNew: cmd == "new"})
+		m, err := ui.New(ui.Options{Config: cfg, Configured: ok, StartNew: cmd == "new", StartAlbum: album})
 		if err != nil {
 			return err
 		}
@@ -171,13 +178,15 @@ func list(store *journal.Store, q journal.Query, filesOnly bool, out io.Writer) 
 			fmt.Fprintln(out, e.Path)
 			continue
 		}
-		mood := e.Summary()
 		when := e.Date.Format("2006-01-02 15:04")
 		if !e.HasTime() {
 			when = e.Date.Format("2006-01-02") + "      "
 		}
-		fmt.Fprintf(out, "%s  %-28s  %-3s %-3s %s\n", when, e.Title(),
-			rating("H", e.Happiness), rating("E", e.Energy), mood)
+		ratings := fmt.Sprintf("%-3s %-3s", rating("H", e.Happiness), rating("E", e.Energy))
+		if e.Kind == journal.KindAlbum {
+			ratings = fmt.Sprintf("%-7s", rating("LP ", e.Rating))
+		}
+		fmt.Fprintf(out, "%s  %-28s  %s %s\n", when, e.Title(), ratings, e.Summary())
 	}
 	return nil
 }
