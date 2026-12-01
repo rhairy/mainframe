@@ -22,6 +22,7 @@ const (
 	scrSetup screen = iota
 	scrBoot
 	scrBrowse
+	scrTemplate
 	scrChoose
 	scrForm
 	scrView
@@ -30,12 +31,13 @@ const (
 
 // Options configure the app at start-up.
 type Options struct {
-	Config     config.Config
-	Configured bool // false means ask for the journal folder first
-	StartNew   bool // jump straight to writing an entry
-	StartAlbum bool // jump straight to writing an album review
-	NoEffects  bool // skip timed effects (boot, typewriter); used by tests
-	Now        func() time.Time
+	Config       config.Config
+	Configured   bool // false means ask for the journal folder first
+	StartNew     bool // start by asking which kind of entry to write
+	StartJournal bool // jump straight to writing a journal entry
+	StartAlbum   bool // jump straight to writing an album review
+	NoEffects    bool // skip timed effects (boot, typewriter); used by tests
+	Now          func() time.Time
 }
 
 // Model is the root Bubble Tea model.
@@ -45,6 +47,7 @@ type Model struct {
 	styles    Styles
 	now       func() time.Time
 	start     bool // StartNew, consumed after setup
+	journal   bool // StartJournal, consumed after setup
 	album     bool // StartAlbum, consumed after setup
 	noEffects bool
 
@@ -67,6 +70,10 @@ type Model struct {
 	query       journal.Query
 	queryText   string
 	queryErr    string
+
+	kindFilter kindFilter // which kinds of entry the index shows
+
+	templateCursor int
 
 	today        []*journal.Entry
 	chooseCursor int
@@ -94,6 +101,7 @@ func New(opts Options) (*Model, error) {
 		styles:    NewStyles(opts.Config.Theme, opts.Config.LoFi),
 		now:       opts.Now,
 		start:     opts.StartNew,
+		journal:   opts.StartJournal,
 		album:     opts.StartAlbum,
 		noEffects: opts.NoEffects,
 		width:     80,
@@ -144,13 +152,15 @@ func (m *Model) afterStartup() {
 		m.status = fmt.Sprintf("%s outside year/month folders · run `mainframe tidy` to move them",
 			plural(len(plan), "entry", "entries"))
 	}
+	start, jrnl, album := m.start, m.journal, m.album
+	m.start, m.journal, m.album = false, false, false
 	switch {
-	case m.album:
-		m.album, m.start = false, false
+	case album:
 		m.openForm(journal.NewAlbumReview(m.now()), true)
-	case m.start:
-		m.start = false
+	case jrnl:
 		m.beginNew()
+	case start:
+		m.askTemplate()
 	}
 }
 
@@ -163,9 +173,51 @@ func (m *Model) reload() {
 	m.applyFilter()
 }
 
-// applyFilter recomputes the shown entries from the current query.
+// kindFilter limits the index to one kind of entry.
+type kindFilter int
+
+const (
+	showAll kindFilter = iota
+	showJournal
+	showAlbums
+	kindFilterCount
+)
+
+// label is how the filter is shown above the index.
+func (k kindFilter) label() string {
+	switch k {
+	case showJournal:
+		return "JOURNAL ENTRIES"
+	case showAlbums:
+		return "ALBUM REVIEWS"
+	}
+	return "ALL ENTRIES"
+}
+
+func (k kindFilter) match(e *journal.Entry) bool {
+	switch k {
+	case showJournal:
+		return e.Kind == journal.KindJournal
+	case showAlbums:
+		return e.Kind == journal.KindAlbum
+	}
+	return true
+}
+
+// filtered reports whether the index hides any entries.
+func (m *Model) filtered() bool {
+	return !m.query.Empty() || m.kindFilter != showAll
+}
+
+// applyFilter recomputes the shown entries from the current query and
+// type filter.
 func (m *Model) applyFilter() {
-	m.entries = m.query.Filter(m.all)
+	m.entries = m.entries[:0:0]
+	for _, e := range m.query.Filter(m.all) {
+		if m.kindFilter.match(e) {
+			m.entries = append(m.entries, e)
+		}
+	}
 	if m.cursor >= len(m.entries) {
 		m.cursor = max(0, len(m.entries)-1)
 	}
@@ -181,6 +233,12 @@ func (m *Model) setQuery(text string) {
 	m.queryErr = ""
 	m.queryText = strings.TrimSpace(text)
 	m.query = q
+	m.cursor, m.offset = 0, 0
+	m.applyFilter()
+}
+
+func (m *Model) setKindFilter(k kindFilter) {
+	m.kindFilter = k
 	m.cursor, m.offset = 0, 0
 	m.applyFilter()
 }
@@ -217,7 +275,52 @@ func (m *Model) updateSearch(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// beginNew starts a new entry, first offering today's entries for editing.
+// templates are the kinds of entry offered when starting a new one.
+var templates = []struct {
+	key, name, about string
+}{
+	{"j", "Journal entry", "ratings, mood and the daily prompts"},
+	{"a", "Album review", "album, rating, standout track, listen again"},
+}
+
+// askTemplate asks which kind of entry to write.
+func (m *Model) askTemplate() {
+	m.templateCursor = 0
+	m.screen = scrTemplate
+}
+
+func (m *Model) updateTemplate(msg tea.Msg) (tea.Model, tea.Cmd) {
+	k, ok := msg.(tea.KeyMsg)
+	if !ok {
+		return m, nil
+	}
+	choice := -1
+	switch k.String() {
+	case "esc", "q":
+		m.screen = scrBrowse
+	case "up", "k":
+		m.templateCursor = max(0, m.templateCursor-1)
+	case "down":
+		m.templateCursor = min(len(templates)-1, m.templateCursor+1)
+	case "enter":
+		choice = m.templateCursor
+	default:
+		for i, t := range templates {
+			if k.String() == t.key {
+				choice = i
+			}
+		}
+	}
+	switch choice {
+	case 0:
+		m.beginNew()
+	case 1:
+		m.openForm(journal.NewAlbumReview(m.now()), true)
+	}
+	return m, nil
+}
+
+// beginNew starts a journal entry, first offering today's entries for editing.
 func (m *Model) beginNew() {
 	today := m.store.EntriesOn(m.now())
 	if len(today) > 0 {
@@ -391,6 +494,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.afterStartup()
 		}
 		return m, nil
+	case scrTemplate:
+		return m.updateTemplate(msg)
 	case scrChoose:
 		return m.updateChoose(msg)
 	case scrForm:
@@ -462,8 +567,13 @@ func (m *Model) updateBrowse(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case "esc":
 		if !m.query.Empty() {
 			m.clearQuery()
+		} else if m.kindFilter != showAll {
+			m.setKindFilter(showAll)
 		}
 		return m, nil
+	case "t":
+		m.setKindFilter((m.kindFilter + 1) % kindFilterCount)
+		m.status = "Showing " + strings.ToLower(m.kindFilter.label())
 	case "up", "k":
 		if m.cursor > 0 {
 			m.cursor--
@@ -481,9 +591,7 @@ func (m *Model) updateBrowse(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case "pgdown":
 		m.cursor = max(0, min(len(m.entries)-1, m.cursor+m.listHeight()))
 	case "n":
-		m.beginNew()
-	case "a":
-		m.openForm(journal.NewAlbumReview(m.now()), true)
+		m.askTemplate()
 	case "s":
 		m.settingsCursor = 0
 		m.screen = scrSettings

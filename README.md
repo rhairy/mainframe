@@ -11,8 +11,9 @@ records you listen to.
 
 ```
 mainframe                browse, read and edit entries
-mainframe new            write a new entry
-mainframe album          write an album review (also `mainframe new album`)
+mainframe new            write a new entry (asks: journal entry or album review)
+mainframe new journal    write a journal entry, skipping the question
+mainframe new album      write an album review (also `mainframe album`)
 mainframe list           print entries, newest first
 mainframe search QUERY   print entries matching QUERY (--files for paths only)
 mainframe folder [path]  show or change the journal folder
@@ -24,8 +25,9 @@ mainframe tidy           move entries into year/month folders and add
 
 | Screen | Keys |
 | --- | --- |
-| Browse | `↑/↓` move · `enter` read · `e` edit · `o` open in your editor · `n` new · `a` new album review · `/` search · `s` settings · `q` quit |
+| Browse | `↑/↓` move · `enter` read · `e` edit · `o` open in your editor · `n` new · `t` show all / journal / albums · `/` search · `s` settings · `q` quit |
 | Read | `↑/↓` scroll · `e` edit · `o` open in your editor · `esc` back |
+| New entry | `j` journal entry · `a` album review · `↑/↓` + `enter` choose · `esc` back |
 | Write/edit | `1`-`5` or `←/→` rate · `y`/`n` answer listen again · `tab` next field · `ctrl+s` save · `esc` cancel |
 
 `o` uses the `editor` setting in the config file, then `$VISUAL`, then
@@ -48,15 +50,18 @@ Saving one of these keeps its layout, keys, comments and extra sections.
 
 ## Album reviews
 
-Press `a` on the main screen (or run `mainframe album`) to review an album.
+Press `n` on the main screen and choose **Album review** (or press `a`), or
+run `mainframe new album`, to review an album.
 The form asks for the album, artist, a 1 to 5 rating, the standout track,
 whether you'd listen again (yes/no), a one-line summary and tags, then has a
 Thoughts box for anything longer. On the index a review shows as `LP 4` in
-the rating column, with the album's name before its summary.
+the rating column, with the album's name before its summary. Press `t` to
+switch the index between all entries, journal entries only and album reviews
+only; `esc` goes back to all.
 
 Reviews are saved next to journal entries in the year/month folders, named
 after the album, such as `2026/11/2026-11-30-album-night-shift.md`. They
-don't count as "today's entry" when you press `n`.
+don't count as "today's entry" when you start a journal entry.
 
 ```markdown
 ---

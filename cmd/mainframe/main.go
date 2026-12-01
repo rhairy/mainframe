@@ -21,8 +21,9 @@ const usage = `mainframe - terminal journal
 
 Usage:
   mainframe                browse, read and edit entries
-  mainframe new            write a new entry
-  mainframe album          write an album review (also: mainframe new album)
+  mainframe new            write a new entry (asks: journal or album review)
+  mainframe new journal    write a journal entry
+  mainframe new album      write an album review (also: mainframe album)
   mainframe list           list entries, newest first
   mainframe search QUERY   list entries matching QUERY (--files prints paths only)
   mainframe folder [path]  show or change the journal folder
@@ -73,15 +74,19 @@ func run(args []string, out io.Writer) error {
 		fmt.Fprintln(out, cfg.JournalDir)
 		return nil
 	case "", "browse", "new", "album":
-		album := cmd == "album" || (cmd == "new" && len(args) > 1 && args[1] == "album")
-		if cmd == "new" && len(args) > 1 && !album && args[1] != "journal" {
-			return fmt.Errorf("unknown template %q: use `mainframe new` or `mainframe new album`", args[1])
+		template := ""
+		if cmd == "new" && len(args) > 1 {
+			template = args[1]
 		}
+		if template != "" && template != "journal" && template != "album" {
+			return fmt.Errorf("unknown template %q: use `mainframe new journal` or `mainframe new album`", template)
+		}
+		album := cmd == "album" || template == "album"
 		cfg, ok, err := config.Load()
 		if err != nil {
 			return err
 		}
-		m, err := ui.New(ui.Options{Config: cfg, Configured: ok, StartNew: cmd == "new", StartAlbum: album})
+		m, err := ui.New(ui.Options{Config: cfg, Configured: ok, StartNew: cmd == "new" && template == "", StartJournal: template == "journal", StartAlbum: album})
 		if err != nil {
 			return err
 		}

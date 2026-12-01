@@ -19,11 +19,11 @@ func newTestModel(t *testing.T, startNew bool) (*Model, string) {
 	t.Helper()
 	dir := t.TempDir()
 	m, err := New(Options{
-		Config:     config.Config{JournalDir: dir, Theme: config.ThemeGreen},
-		Configured: true,
-		StartNew:   startNew,
-		NoEffects:  true,
-		Now:        func() time.Time { return fixedNow },
+		Config:       config.Config{JournalDir: dir, Theme: config.ThemeGreen},
+		Configured:   true,
+		StartJournal: startNew,
+		NoEffects:    true,
+		Now:          func() time.Time { return fixedNow },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +86,7 @@ func TestTodayChoiceEditAndNew(t *testing.T) {
 	m.reload()
 
 	// n on browse with an entry today offers a choice; enter edits it.
-	keys(m, "n")
+	keys(m, "n", "j")
 	if m.screen != scrChoose {
 		t.Fatalf("expected choose screen, got %d", m.screen)
 	}
@@ -100,7 +100,7 @@ func TestTodayChoiceEditAndNew(t *testing.T) {
 	}
 
 	// Choosing "Write a new entry" creates a second file for the day.
-	keys(m, "n", "down", "enter")
+	keys(m, "n", "j", "down", "enter")
 	if m.screen != scrForm || !m.form.isNew {
 		t.Fatal("expected a new entry form")
 	}
@@ -257,8 +257,9 @@ func TestWriteAlbumReview(t *testing.T) {
 	}
 	m.reload()
 
-	// a opens the album form straight away, even with a journal entry today.
-	keys(m, "a")
+	// n then a opens the album form straight away, even with a journal
+	// entry today.
+	keys(m, "n", "a")
 	if m.screen != scrForm || !m.form.isNew || m.form.entry.Kind != journal.KindAlbum {
 		t.Fatalf("expected a new album review form, got screen %d", m.screen)
 	}
@@ -315,9 +316,81 @@ func TestWriteAlbumReview(t *testing.T) {
 		t.Fatalf("expected 2 files, got %v", files)
 	}
 
-	// n still offers today's journal entry, not the review.
-	keys(m, "n")
+	// Choosing a journal entry still offers today's journal entry, not the review.
+	keys(m, "n", "j")
 	if m.screen != scrChoose || len(m.today) != 1 || m.today[0].Kind != journal.KindJournal {
 		t.Fatalf("expected today's journal entry to be offered, got %d %v", m.screen, m.today)
+	}
+}
+
+func TestNewAsksForTemplate(t *testing.T) {
+	m, _ := newTestModel(t, false)
+	keys(m, "n")
+	if m.screen != scrTemplate || !strings.Contains(m.View(), "Journal entry") || !strings.Contains(m.View(), "Album review") {
+		t.Fatalf("n should ask which template:\n%s", m.View())
+	}
+	keys(m, "esc")
+	if m.screen != scrBrowse {
+		t.Fatal("esc should go back")
+	}
+	keys(m, "n", "enter")
+	if m.screen != scrForm || m.form.entry.Kind != journal.KindJournal {
+		t.Fatal("enter on the first option should start a journal entry")
+	}
+	keys(m, "esc")
+	keys(m, "n", "down", "enter")
+	if m.screen != scrForm || m.form.entry.Kind != journal.KindAlbum {
+		t.Fatal("second option should start an album review")
+	}
+
+	// mainframe new starts on the question too.
+	dir := t.TempDir()
+	m2, err := New(Options{Config: config.Config{JournalDir: dir}, Configured: true, StartNew: true, NoEffects: true,
+		Now: func() time.Time { return fixedNow }})
+	if err != nil || m2.screen != scrTemplate {
+		t.Fatalf("StartNew should ask which template, got %d %v", m2.screen, err)
+	}
+}
+
+func TestTypeFilter(t *testing.T) {
+	m, _ := newTestModel(t, false)
+	for i := 0; i < 2; i++ {
+		if err := m.store.Save(&journal.Entry{Date: fixedNow.AddDate(0, 0, -i-1), SummaryText: "Day"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := journal.NewAlbumReview(fixedNow.AddDate(0, 0, -3))
+	a.Album, a.SummaryText = "Night Shift", "Heavy and warm"
+	if err := m.store.Save(a); err != nil {
+		t.Fatal(err)
+	}
+	m.reload()
+	if !strings.Contains(m.View(), "SHOWING ALL ENTRIES") || len(m.entries) != 3 {
+		t.Fatalf("index should show everything:\n%s", m.View())
+	}
+	keys(m, "t")
+	if len(m.entries) != 2 || !strings.Contains(m.View(), "SHOWING JOURNAL ENTRIES") || !strings.Contains(m.View(), "2 OF 3 ENTRIES") {
+		t.Fatalf("t should show journal entries only:\n%s", m.View())
+	}
+	keys(m, "t")
+	if len(m.entries) != 1 || m.entries[0].Kind != journal.KindAlbum || !strings.Contains(m.View(), "SHOWING ALBUM REVIEWS") {
+		t.Fatalf("t again should show album reviews only:\n%s", m.View())
+	}
+	// The type filter combines with a search.
+	keys(m, "/", "day", "enter")
+	if len(m.entries) != 0 || !strings.Contains(m.View(), "No entries match") {
+		t.Fatalf("search within album reviews:\n%s", m.View())
+	}
+	keys(m, "esc")
+	if len(m.entries) != 1 || m.kindFilter != showAlbums {
+		t.Fatal("first esc clears the search, keeping the type")
+	}
+	keys(m, "esc")
+	if len(m.entries) != 3 || m.kindFilter != showAll {
+		t.Fatal("second esc shows everything")
+	}
+	keys(m, "t", "t", "t")
+	if m.kindFilter != showAll {
+		t.Fatal("t cycles back to all")
 	}
 }

@@ -28,6 +28,10 @@ func (m *Model) View() string {
 			}
 		}
 		help = "any key to skip"
+	case scrTemplate:
+		section = "NEW ENTRY"
+		body = m.viewTemplate()
+		help = "↑/↓ move · enter choose · j journal · a album review · esc back"
 	case scrChoose:
 		section = "NEW ENTRY"
 		body = m.viewChoose()
@@ -50,11 +54,13 @@ func (m *Model) View() string {
 	default:
 		section = "INDEX"
 		body = m.viewBrowse()
-		help = "↑/↓ move · enter read · e edit · o editor · n new · a album · / search · s settings · q quit"
+		help = "↑/↓ move · enter read · e edit · o editor · n new · t type · / search · s settings · q quit"
 		if m.searching {
 			help = "type to filter · enter keep filter · esc clear"
 		} else if !m.query.Empty() {
-			help = "↑/↓ move · enter read · e edit · / change search · esc clear search · q quit"
+			help = "↑/↓ move · enter read · e edit · t type · / change search · esc clear search · q quit"
+		} else if m.kindFilter != showAll {
+			help = "↑/↓ move · enter read · e edit · n new · t type · / search · esc show all · q quit"
 		}
 	}
 	return m.frame(section, body, help)
@@ -76,7 +82,7 @@ func (m *Model) frame(section, body, help string) string {
 	right := ""
 	if m.store != nil {
 		count := plural(len(m.all), "entry", "entries")
-		if !m.query.Empty() {
+		if m.filtered() {
 			count = fmt.Sprintf("%d of %s", len(m.entries), count)
 		}
 		right = st.Muted.Render(strings.ToUpper(count))
@@ -121,6 +127,16 @@ func (m *Model) viewSetup() string {
 		m.setupInput.View() + "\n"
 }
 
+func (m *Model) viewTemplate() string {
+	st := m.styles
+	var b strings.Builder
+	b.WriteString(st.Title.Render("WHAT ARE YOU WRITING?") + "\n\n")
+	for i, t := range templates {
+		b.WriteString(m.row(fmt.Sprintf("[%s] %-15s %s", strings.ToUpper(t.key), t.name, t.about), i == m.templateCursor) + "\n")
+	}
+	return b.String()
+}
+
 func (m *Model) viewChoose() string {
 	st := m.styles
 	var b strings.Builder
@@ -155,11 +171,18 @@ func (m *Model) viewBrowse() string {
 		}
 		b.WriteString("\n\n")
 	}
-	b.WriteString(st.Label.Render("  DATE             TIME       RATING  SUMMARY") + "\n")
+	w, _ := m.innerSize()
+	b.WriteString(spread(st.Label.Render("  DATE             TIME       RATING  SUMMARY"),
+		st.Muted.Render("SHOWING ")+st.Focused.Render(m.kindFilter.label())+st.Muted.Render(" [T]"), w) + "\n")
 	if len(m.entries) == 0 {
 		msg := "No entries on file. Press n to write the first one."
-		if len(m.all) > 0 {
+		switch {
+		case !m.query.Empty():
 			msg = "No entries match. Press esc to clear the search."
+		case m.kindFilter == showAlbums && len(m.all) > 0:
+			msg = "No album reviews yet. Press n to write one, or t to show all."
+		case len(m.all) > 0:
+			msg = "Nothing to show. Press t to show all entries."
 		}
 		b.WriteString("\n" + st.Muted.Render(msg) + "\n")
 		return b.String()
