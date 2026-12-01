@@ -28,6 +28,10 @@ func (m *Model) View() string {
 			}
 		}
 		help = "any key to skip"
+	case scrTemplate:
+		section = "NEW ENTRY"
+		body = m.viewTemplate()
+		help = "↑/↓ move · enter choose · j journal · a album review · esc back"
 	case scrChoose:
 		section = "NEW ENTRY"
 		body = m.viewChoose()
@@ -50,11 +54,13 @@ func (m *Model) View() string {
 	default:
 		section = "INDEX"
 		body = m.viewBrowse()
-		help = "↑/↓ move · enter read · e edit · o editor · n new · / search · s settings · q quit"
+		help = "↑/↓ move · enter read · e edit · o editor · n new · t type · / search · s settings · q quit"
 		if m.searching {
 			help = "type to filter · enter keep filter · esc clear"
 		} else if !m.query.Empty() {
-			help = "↑/↓ move · enter read · e edit · / change search · esc clear search · q quit"
+			help = "↑/↓ move · enter read · e edit · t type · / change search · esc clear search · q quit"
+		} else if m.kindFilter != showAll {
+			help = "↑/↓ move · enter read · e edit · n new · t type · / search · esc show all · q quit"
 		}
 	}
 	return m.frame(section, body, help)
@@ -76,7 +82,7 @@ func (m *Model) frame(section, body, help string) string {
 	right := ""
 	if m.store != nil {
 		count := plural(len(m.all), "entry", "entries")
-		if !m.query.Empty() {
+		if m.filtered() {
 			count = fmt.Sprintf("%d of %s", len(m.entries), count)
 		}
 		right = st.Muted.Render(strings.ToUpper(count))
@@ -121,6 +127,16 @@ func (m *Model) viewSetup() string {
 		m.setupInput.View() + "\n"
 }
 
+func (m *Model) viewTemplate() string {
+	st := m.styles
+	var b strings.Builder
+	b.WriteString(st.Title.Render("WHAT ARE YOU WRITING?") + "\n\n")
+	for i, t := range templates {
+		b.WriteString(m.row(fmt.Sprintf("[%s] %-15s %s", strings.ToUpper(t.key), t.name, t.about), i == m.templateCursor) + "\n")
+	}
+	return b.String()
+}
+
 func (m *Model) viewChoose() string {
 	st := m.styles
 	var b strings.Builder
@@ -155,11 +171,18 @@ func (m *Model) viewBrowse() string {
 		}
 		b.WriteString("\n\n")
 	}
-	b.WriteString(st.Label.Render("  DATE             TIME       RATING  SUMMARY") + "\n")
+	w, _ := m.innerSize()
+	b.WriteString(spread(st.Label.Render("  DATE             TIME       RATING  SUMMARY"),
+		st.Muted.Render("SHOWING ")+st.Focused.Render(m.kindFilter.label())+st.Muted.Render(" [T]"), w) + "\n")
 	if len(m.entries) == 0 {
 		msg := "No entries on file. Press n to write the first one."
-		if len(m.all) > 0 {
+		switch {
+		case !m.query.Empty():
 			msg = "No entries match. Press esc to clear the search."
+		case m.kindFilter == showAlbums && len(m.all) > 0:
+			msg = "No album reviews yet. Press n to write one, or t to show all."
+		case len(m.all) > 0:
+			msg = "Nothing to show. Press t to show all entries."
 		}
 		b.WriteString("\n" + st.Muted.Render(msg) + "\n")
 		return b.String()
@@ -175,9 +198,8 @@ func (m *Model) viewBrowse() string {
 	end := min(len(m.entries), m.offset+h)
 	for i := m.offset; i < end; i++ {
 		e := m.entries[i]
-		row := fmt.Sprintf("%s  %-9s  %s %s   %s",
-			strings.ToUpper(e.Date.Format("Mon Jan 02 2006")), clock(e),
-			rating("H", e.Happiness), rating("E", e.Energy), e.Summary())
+		row := fmt.Sprintf("%s  %-9s  %s   %s",
+			strings.ToUpper(e.Date.Format("Mon Jan 02 2006")), clock(e), ratingCell(e), indexSummary(e))
 		b.WriteString(m.row(row, i == m.cursor) + "\n")
 	}
 	if end < len(m.entries) {
@@ -253,6 +275,9 @@ func (m *Model) renderEntry(e *journal.Entry, budget int) string {
 	if r := e.Ratings(); r != "" {
 		b.WriteString(st.Status.Render(strings.ToUpper(r)) + "\n")
 	}
+	if e.Kind == journal.KindAlbum && e.Standout != "" {
+		b.WriteString(st.Muted.Render("STANDOUT TRACK ") + st.Text.Render(e.Standout) + "\n")
+	}
 	if len(e.Tags) > 0 {
 		b.WriteString(st.Muted.Render("TAGS ") + st.Text.Render("#"+strings.Join(e.Tags, "  #")) + "\n")
 	}
@@ -294,6 +319,31 @@ func clock(e *journal.Entry) string {
 		return "—"
 	}
 	return e.Date.Format("3:04 PM")
+}
+
+// ratingCell is the five-column RATING cell on the index: "H4 E3" for a
+// journal entry, "LP 4 " for an album review.
+func ratingCell(e *journal.Entry) string {
+	if e.Kind == journal.KindAlbum {
+		if e.Rating == 0 {
+			return "LP - "
+		}
+		return fmt.Sprintf("LP %d ", e.Rating)
+	}
+	return rating("H", e.Happiness) + " " + rating("E", e.Energy)
+}
+
+// indexSummary is the SUMMARY cell: the summary, led by the album's name
+// for an album review (the artist is left out so the summary fits).
+func indexSummary(e *journal.Entry) string {
+	if e.Kind == journal.KindAlbum {
+		album := strings.TrimSpace(e.Album)
+		if album == "" {
+			album = journal.UntitledAlbum
+		}
+		return album + " · " + e.Summary()
+	}
+	return e.Summary()
 }
 
 func rating(prefix string, n int) string {

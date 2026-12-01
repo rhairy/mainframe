@@ -1,16 +1,19 @@
 # mainframe
 
-A terminal journal. Each entry asks you to rate your happiness and energy from
+A terminal journal. Each journal entry asks you to rate your happiness and energy from
 1 to 5, then asks for your mood, what happened, what's on your mind, what
 your future self would thank you for doing today, and what you're grateful
 for. It stamps the current date and saves the entry as a markdown file in a
-folder you choose.
+folder you choose. It also has an album review template for logging the
+records you listen to.
 
 ## Usage
 
 ```
 mainframe                browse, read and edit entries
-mainframe new            write a new entry
+mainframe new            write a new entry (asks: journal entry or album review)
+mainframe new journal    write a journal entry, skipping the question
+mainframe new album      write an album review (also `mainframe album`)
 mainframe list           print entries, newest first
 mainframe search QUERY   print entries matching QUERY (--files for paths only)
 mainframe folder [path]  show or change the journal folder
@@ -22,9 +25,10 @@ mainframe tidy           move entries into year/month folders and add
 
 | Screen | Keys |
 | --- | --- |
-| Browse | `↑/↓` move · `enter` read · `e` edit · `o` open in your editor · `n` new · `/` search · `s` settings · `q` quit |
+| Browse | `↑/↓` move · `enter` read · `e` edit · `o` open in your editor · `n` new · `t` show all / journal / albums · `/` search · `s` settings · `q` quit |
 | Read | `↑/↓` scroll · `e` edit · `o` open in your editor · `esc` back |
-| Write/edit | `1`-`5` or `←/→` rate · `tab` next field · `ctrl+s` save · `esc` cancel |
+| New entry | `j` journal entry · `a` album review · `↑/↓` + `enter` choose · `esc` back |
+| Write/edit | `1`-`5` or `←/→` rate · `y`/`n` answer listen again · `tab` next field · `ctrl+s` save · `esc` cancel |
 
 `o` uses the `editor` setting in the config file, then `$VISUAL`, then
 `$EDITOR`, then nano or vim (Notepad on Windows).
@@ -44,6 +48,41 @@ Entries written before mainframe are read too: free text above the first
 headings like "On my mind" or "Grateful for" match mainframe's prompts.
 Saving one of these keeps its layout, keys, comments and extra sections.
 
+## Album reviews
+
+Press `n` on the main screen and choose **Album review** (or press `a`), or
+run `mainframe new album`, to review an album.
+The form asks for the album, artist, a 1 to 5 rating, the standout track,
+whether you'd listen again (yes/no), a one-line summary and tags, then has a
+Thoughts box for anything longer. On the index a review shows as `LP 4` in
+the rating column, with the album's name before its summary. Press `t` to
+switch the index between all entries, journal entries only and album reviews
+only; `esc` goes back to all.
+
+Reviews are saved next to journal entries in the year/month folders, named
+after the album, such as `2026/11/2026-11-30-album-night-shift.md`. They
+don't count as "today's entry" when you start a journal entry.
+
+```markdown
+---
+type: album
+date: 2026-11-30T20:15:00-06:00
+album: "Night Shift"
+artist: "The Furnace Hands"
+rating: 4
+standout: "Coolant"
+listen_again: yes
+summary: "Heavy, warm and better on side two"
+tags: [rock, live]
+---
+
+# Night Shift by The Furnace Hands
+
+Rating: 4/5 · Listen again: yes
+
+## Thoughts
+```
+
 ## Searching
 
 Press `/` on the main screen and type; the list filters as you go. `enter`
@@ -58,6 +97,8 @@ with `mainframe search`. Terms are combined, so every one must match:
 | `tag:guitar`, `#guitar` | with that tag |
 | `h:>=4`, `happiness:2` | by happiness rating (`=`, `<`, `<=`, `>`, `>=`) |
 | `e:<3`, `energy:5` | by energy rating |
+| `type:album`, `type:journal` | album reviews or journal entries only |
+| `r:>=4`, `rating:5` | by album review rating |
 | `since:2026-11-01`, `until:2026-11-30`, `on:2026-11-28` | by date |
 | `since:7d`, `since:2w`, `since:3m`, `since:1y`, `since:yesterday` | by relative date |
 
